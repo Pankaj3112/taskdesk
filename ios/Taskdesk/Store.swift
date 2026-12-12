@@ -165,6 +165,12 @@ final class Store: ObservableObject {
 
     private var timer: Timer?
     private var network: NSObjectProtocol?
+    /// The push stream (LiveStream.swift): while it is connected the server says when the list changed, and the 4-second
+    /// poll loads only every `listFallback` seconds.
+    private let stream = LiveStream()
+    /// The push stream is connected: the polls of the list and the open chat run only as a fallback.
+    var streaming: Bool { stream.connected }
+    nonisolated static let listFallback: TimeInterval = 30
     private var reportedTimeZone: (pairing: Pairing, id: String)?
     private var reportingTimeZone = false
 
@@ -201,6 +207,7 @@ final class Store: ObservableObject {
         me = nil; people = [:]
         loaded = false
         fetched = false
+        if timer != nil { stream.restart(api) }
         Task { await loadMe(); await refresh(); if !p.isDemo { await Push.shared.send() } }
     }
 
@@ -215,6 +222,7 @@ final class Store: ObservableObject {
         Pairing.clear(after: told)
         PwShared.clear()  // the vaults as last seen, waiting saves and the extension's server go with the pairing
         pairing = nil
+        stream.stop()
         server = []; local = [:]; tasks = []; resetList(); listAt = nil; ListCache.clear()
         me = nil; people = [:]
     }
@@ -284,8 +292,15 @@ final class Store: ObservableObject {
         reportedTimeZone = nil
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.refresh() }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                // The stream says when the list changed: the poll only catches what it might have missed.
+                if self.streaming, let at = self.listAt, Date().timeIntervalSince(at) < Store.listFallback { return }
+                await self.refresh()
+            }
         }
+        stream.onList = { [weak self] in Task { @MainActor in await self?.refresh() } }
+        stream.start(api)
         // Tailscale: connections kept alive from before may be dead now. The Taskdesk network needs no reset (its
         // connections go to the node on 127.0.0.1); cancelling them only turned requests under way into errors.
         if pairing?.mesh == nil { API.resetConnections() }
@@ -315,6 +330,7 @@ final class Store: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        stream.stop()
     }
 
     /// A wake-up in the background (a notification, a silent push, iOS's background refresh): the newest list into
@@ -330,6 +346,8 @@ final class Store: ObservableObject {
     /// The phone changed networks (MeshNet.changed): load the list at once and a few times more while the new path
     /// forms, so "offline" and an old list go away within a second or two of the network, not at the next poll.
     private func afterNetworkChange() async {
+        // The stream's connection may be on the old network: a new one at once.
+        if timer != nil { stream.restart(api) }
         for wait in [0.3, 1, 1.5, 2, 3] {
             try? await Task.sleep(for: .seconds(wait))
             guard timer != nil else { return }

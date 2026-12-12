@@ -1,6 +1,6 @@
 // The iPhone app's door into Taskdesk: a second listener on this Mac's Tailscale address only (never 0.0.0.0),
 // with a bearer token from ~/.taskdesk/mobile-token. It opens a small part of the API: read tasks and chats,
-// reply, answer questions, pick a next step or tick a to-do of a done card, start, stop, resume, archive and remind tasks, dictation, and the media files of the chat,
+// a push stream of what changed (/api/stream, mobilestream.ts), reply, answer questions, pick a next step or tick a to-do of a done card, start, stop, resume, archive and remind tasks, dictation, and the media files of the chat,
 // who the phone acts as (/api/me), the people on a shared server (/api/people), its push token (/api/push, push.ts)
 // and the server browser's status and live view (a ticket from /api/browser/ticket, then the WebSocket /browser/<profile>, mobileUpgrade).
 // Multiplayer (people.json): one token per person (<DATA_DIR>/mobile-tokens/<person>), so a request acts as that
@@ -25,6 +25,7 @@ import { isServer } from './mode.ts';
 import { meshConfig } from './mesh.ts';
 import { jsonCached, jsonCachedBy, requestUrl } from './routes/router.ts';
 import { toWire } from './publictask.ts';
+import { openStream } from './mobilestream.ts';
 import { idempotent, IDEMPOTENT_SERVER_HEADER, tapBody } from './idempotency.ts';
 import { forgetPhoneSeen, notePhoneSeen, notifyTest, previewOf, registerPhone, removeDevice } from './push.ts';
 import { quietAway, viewOf } from '../web/view.ts';
@@ -617,6 +618,9 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
           // gzipped with an ETag: the open chat polls every 2.5 s and mostly gets a 304 without a body.
           return void jsonCached(req, res, slimEvents(getEvents(task.id)));
         }
+        // The push stream (mobilestream.ts): Server-Sent Events that say when the list or a chat changed, so the app
+        // loads them then instead of polling; only about tasks this person may read.
+        if (url.pathname === '/api/stream' && method === 'GET') return void openStream(ctx, req, res, url);
         // A send the app repeats after it lost the answer (same Idempotency-Key) gets the first answer again instead of
         // running twice (idempotency.ts; docs/mesh.md "Requests and the connection").
         return idempotent(ctx.person ?? '', req, res, () => {

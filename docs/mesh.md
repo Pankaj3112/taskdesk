@@ -102,6 +102,13 @@ each waiting request ran a failed node start again, each up to a minute.
 6. **The proxy itself** (`mesh/meshclient`): a dial to the server gives up after 8 s (`DialTimeout`), a 502 names
    whether anything went out (`X-Taskdesk-Net-Error`), and when the system takes the listener away (iOS reclaims an
    app's sockets in the background) it listens again on the same address, so the app's port and secret stay.
+7. **The push stream** (`GET /api/stream`, `server/mobilestream.ts`; the iPhone's `LiveStream.swift`): a long
+   response of Server-Sent Events through the same path. Nothing on it buffers: the node's proxy flushes at once
+   (`FlushInterval: -1`) and has no response timeout (`ResponseHeaderTimeout: 0`, no `WriteTimeout`); the server's
+   node (`tailscale serve --http`) is Go's reverse proxy, which flushes `text/event-stream` at once. A heartbeat
+   comment every 20 s keeps NAT and proxies from closing it as idle and lets the app see a dead path (45 s without a
+   byte: it connects again). It is not a request of rule 2: it has no budget and backs off by itself (1, 2, 5, 10 s);
+   while it is down the polls run as before.
 
 What only a real phone shows: Wi-Fi to mobile data and back while a task starts, a return after minutes in the
 background, a send right before leaving the app, airplane mode for 10 s then a send.

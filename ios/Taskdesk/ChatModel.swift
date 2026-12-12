@@ -103,6 +103,11 @@ final class ChatModel: ObservableObject {
     private var generation = 0
     private var inFlight = 0
     private var pollTask: Task<Void, Never>?
+    /// When the last load started: while the push stream is connected the poll loads only after `chatFallback` seconds.
+    private var loadedAt = Date.distantPast
+    /// The stream said the chat changed while a load was under way: one more load when it ends.
+    private var pushedAgain = false
+    nonisolated static let chatFallback: TimeInterval = 15
     private var subs: Set<AnyCancellable> = []
     private var storeDirty = false
     private var voiceDirty = false
@@ -145,6 +150,13 @@ final class ChatModel: ObservableObject {
         // once for all changes made in one go.
         store.objectWillChange.sink { [weak self] _ in self?.storeWillChange() }.store(in: &subs)
         VoiceOutbox.shared.objectWillChange.sink { [weak self] _ in self?.voiceWillChange() }.store(in: &subs)
+        // The push stream (LiveStream.swift): this task's chat changed (object: its id), or the stream connected again
+        // (object: nil). Delivered on the main queue, where the stream posts it.
+        NotificationCenter.default.publisher(for: LiveStream.taskChanged).sink { [weak self] n in
+            guard let self else { return }
+            if let id = n.object as? String, id != self.taskId { return }
+            self.pushed()
+        }.store(in: &subs)
     }
 
     /// The chat's link handling (OpenURLAction), the same object on every build.
@@ -229,10 +241,25 @@ final class ChatModel: ObservableObject {
                 try? await Task.sleep(for: .seconds(2.5))
                 guard !Task.isCancelled, let self else { return }
                 guard self.inFlight == 0 else { continue }
-                await self.load()
-                if self.loaded, let t = self.store.task(self.taskId), self.store.isUnread(t) { await self.store.markSeen(t, unread: false) }
+                // The stream says when the chat changed: the poll only catches what it might have missed.
+                if self.store.streaming, Date().timeIntervalSince(self.loadedAt) < ChatModel.chatFallback { continue }
+                await self.turn()
             }
         }
+    }
+
+    /// One load of the poll or the stream, then the chat counts as read.
+    private func turn() async {
+        await load()
+        if loaded, let t = store.task(taskId), store.isUnread(t) { await store.markSeen(t, unread: false) }
+    }
+
+    /// The push stream said this chat changed: it loads now while it is on screen (a load under way loads once more
+    /// when it ends, so the change is never missed).
+    private func pushed() {
+        guard pollTask != nil else { return }
+        if inFlight > 0 { pushedAgain = true; return }
+        Task { @MainActor [weak self] in await self?.turn() }
     }
 
     /// The chat left the screen: the poll stops, and the link handler (it holds the view) is let go.
@@ -248,7 +275,14 @@ final class ChatModel: ObservableObject {
         generation += 1
         let gen = generation
         inFlight += 1
-        defer { inFlight -= 1 }
+        loadedAt = Date()
+        defer {
+            inFlight -= 1
+            if inFlight == 0, pushedAgain {
+                pushedAgain = false
+                if pollTask != nil { Task { @MainActor [weak self] in await self?.turn() } }
+            }
+        }
         do {
             // Only once the model has the server's chat: an etag of its own (a copy from the cache has none).
             let got = try await api.events(taskId, etag: loaded && !events.isEmpty ? etag : nil)
