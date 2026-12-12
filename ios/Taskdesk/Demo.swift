@@ -120,6 +120,39 @@ enum Demo {
             issue("i9", "CO-2", "Sign the bank's account forms", "done", 4, "ig3", "demo", ["in person"], 20 * 86_400_000, ["doneAt": now - 20 * 86_400_000])
             for id in ["t4", "t5"] { workUntil[id] = now + 20_000 }
             if UserDefaults.standard.bool(forKey: "demoTeam") { team(now) }
+            // `-demoLong 1` (ScrollPerfTests, the CI's scroll measurement): a long chat of 80 rows (markdown, code,
+            // tables, tool steps) on top, and 40 more tasks, so both the chat and the list scroll for a while.
+            if UserDefaults.standard.bool(forKey: "demoLong") {
+                let areas = ["billing", "search", "onboarding", "the API", "sign-in", "exports", "the mobile app", "settings"]
+                var long: [Obj] = [user("l0", "Write the release notes for v2.5 from the merged pull requests, one section per area.")]
+                for k in 0 ..< 16 {
+                    let area = areas[k % areas.count]
+                    long.append(step("l\(k)r", "Read", #"{"file_path":"/home/alice/Source/web-app/CHANGELOG.md"}"#, "412 lines", summary: "CHANGELOG.md"))
+                    long.append(step("l\(k)b", "Bash", "git log --oneline v2.4..HEAD -- \(area)",
+                                     (1 ... 6).map { "a1b2c3\($0) Fix \(area) step \($0)" }.joined(separator: "\n")))
+                    let head = area.prefix(1).uppercased() + String(area.dropFirst())
+                    var text = "## \(head)\n\n"
+                    text += "**\(k + 3) changes** since v2.4. The ones people notice:\n\n"
+                    text += "- Faster loading of `\(area)` pages, about **2x** on a slow phone\n- A clearer error when a request fails, with a *Try again* button\n- Fixed: the list jumped after an update ([#\(1200 + k)](https://example.com/pr/\(1200 + k)))\n\n"
+                    if k % 2 == 0 { text += "```ts\nexport function load(id: string) {\n  return api.get(`/\(k)/${id}`, { cache: 'no-store' });\n}\n```\n\n" }
+                    if k % 4 == 1 { text += "| Change | Before | After |\n| --- | --- | --- |\n| First load | 1.8 s | 0.9 s |\n| Memory | 210 MB | 160 MB |\n\n" }
+                    text += "> Next: the migration notes for \(area)."
+                    long.append(said("l\(k)s", text))
+                    long.append(step("l\(k)e", "Edit", #"{"file_path":"/home/alice/Source/web-app/docs/release-2.5.md"}"#, "Updated", summary: "release-2.5.md"))
+                    long.append(k % 3 == 0 ? user("l\(k)u", "Good. Keep it short for \(area).") : said("l\(k)n", "Section \(k + 1) of 16 is written."))
+                }
+                long.append(said("lend", "That is the whole release, ready for a read."))
+                events["t9"] = long
+                tasks.insert(["id": "t9", "title": "Write the v2.5 release notes", "cwd": Demo.dir + "web-app", "status": "input", "busy": false,
+                              "updatedAt": now - 20_000, "preview": "That is the whole release, ready for a read."], at: 0)
+                let jobs = ["Check the invoices", "Answer the support mail", "Update the docs", "Review the pull request", "Plan the sprint"]
+                for i in 0 ..< 40 {
+                    let id = "lt\(i)"
+                    task(id, "\(jobs[i % jobs.count]) #\(i + 1)", ["api", "web-app", "docs", "infra", "admin"][i % 5], Double(40 + i * 30) * 60_000,
+                         ["preview": "Done. Take a look when you have a minute.", "pending": "done"])
+                    events[id] = [said(id + "a", "Done. Take a look when you have a minute.")]
+                }
+            }
         }
 
         /// The shared-server flavour: Bob and Carol, Alice's Bot with Bob on its team, and Bob's Bot offered to Alice.

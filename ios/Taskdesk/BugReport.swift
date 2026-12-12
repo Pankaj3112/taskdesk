@@ -207,6 +207,8 @@ struct BugReportSheet: View {
     @State private var showPreview = false
     @State private var busy = false
     @State private var error: String?
+    /// The phone's own performance numbers and hangs (Perf.swift, MetricKit): sent with "Errors and logs".
+    @State private var perf: [String] = []
     @FocusState private var textFocused: Bool
 
     private var image: UIImage? { request.shot.flatMap { UIImage(data: $0) } }
@@ -274,6 +276,15 @@ struct BugReportSheet: View {
                         : Host.isServer ? tr("Sending is off on the server: the report is kept there.") : tr("Sending is off in Taskdesk: the report is kept there.")))
                         .foregroundStyle(error == nil ? Color.secondary : Palette.danger)
                 }
+                if withErrors && !perf.isEmpty {
+                    Section {
+                        ForEach(perf, id: \.self) { line in
+                            Text(line).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(4)
+                        }
+                    } header: { Text(tr("Performance")) } footer: {
+                        Text(tr("Measured by this phone, at most once a day. Goes along with Errors and logs."))
+                    }
+                }
                 Section {
                     Button { Task { await takeToGithub() } } label: {
                         Label(tr("Take it to GitHub"), systemImage: "arrow.up.forward.square")
@@ -318,6 +329,7 @@ struct BugReportSheet: View {
 
     /// Whether sending is on, and the offered report's summary and text.
     private func load() async {
+        perf = await Task.detached(priority: .userInitiated) { PerfStore.lines }.value
         guard let api = store.api else { return }
         if let data = try? await api.send("/api/bug-reports", timeout: 10),
            let page = try? JSONDecoder().decode(BugReportsPage.self, from: data) {
@@ -353,6 +365,7 @@ struct BugReportSheet: View {
         ]
         if let t = request.task { b["task"] = t }
         if withErrors { b["clientErrors"] = ErrorLog.lines }
+        if withErrors && !perf.isEmpty { b["clientPerf"] = perf }
         if let screenshot { b["screenshot"] = screenshot }
         return b
     }

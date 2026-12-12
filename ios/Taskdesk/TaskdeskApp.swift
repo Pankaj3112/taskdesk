@@ -24,6 +24,7 @@ struct TaskdeskApp: App {
     init() {
         KeychainNames.migrate()  // before anything reads a key: older builds named the items differently
         URLProtocol.registerClass(DemoURLProtocol.self) // the demo's calls through URLSession.shared too (push, vault)
+        PerfMetrics.start() // MetricKit's daily numbers and hang stacks, kept for a bug report (Perf.swift)
         #if DEBUG
         // Simulator walkthroughs: `-demoPair taskdesk://pair?…` pairs without the alert (debug builds only).
         if let s = UserDefaults.standard.string(forKey: "demoPair"), let url = URL(string: s), let p = Pairing.from(url: url) { p.save() }

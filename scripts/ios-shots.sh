@@ -329,7 +329,7 @@ if [ "${SHOTS_ONLY:-}" = gestures ]; then
   REC=$!
   sleep 1
   (cd "$ROOT/ios" && TEST_RUNNER_PAIR="$PAIR" TEST_RUNNER_TASK="${TASK:-demo-long}" xcodebuild test -project Taskdesk.xcodeproj \
-    -scheme Taskdesk -destination "id=$DEV" -only-testing:TaskdeskUITests 2>&1 | grep -E "Test Case|error:|TEST (SUCCEEDED|FAILED)") || true
+    -scheme Taskdesk -destination "id=$DEV" -only-testing:TaskdeskUITests/CardGestureTests 2>&1 | grep -E "Test Case|error:|TEST (SUCCEEDED|FAILED)") || true
   kill -INT "$REC"; wait "$REC" 2>/dev/null || true
   kill %1 2>/dev/null || true
   exit 0

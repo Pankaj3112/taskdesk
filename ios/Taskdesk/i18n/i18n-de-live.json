@@ -99,6 +99,8 @@
  "Error {code}": "Fehler {code}",
  "Errors and limits": "Fehler und Limits",
  "Errors and logs": "Fehler und Logs",
+ "Performance": "Leistung",
+ "Measured by this phone, at most once a day. Goes along with Errors and logs.": "Von diesem Telefon gemessen, höchstens einmal am Tag. Geht mit „Fehler und Logs“ mit.",
  "Every change as it is merged, for the people who build Taskdesk": "Jede Änderung, sobald sie gemergt ist, für alle, die Taskdesk bauen",
  "Everyone of the server can update it now.": "Alle auf dem Server können ihn jetzt aktualisieren.",
  "Face ID requests: protected accounts, your computer, logins, cards, SMS codes, passkeys": "Face-ID-Anfragen: geschützte Konten, dein Computer, Logins, Karten, SMS-Codes, Passkeys",

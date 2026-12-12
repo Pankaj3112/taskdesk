@@ -38,6 +38,9 @@ const PER_HOUR = 10;
 const OFFER_GAP = 24 * 3600_000;
 const RETRY_DAYS = 7;
 const KEEP_DAYS = 90;
+/** A client's performance lines in a report: a summary of the last day and a few hang stacks. */
+const PERF_LINES = 6;
+const PERF_LINE_MAX = 2000;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export type ReportKind = 'bug' | 'idea';
@@ -280,6 +283,8 @@ export type BuildInput = {
   client?: ClientInfo;
   /** The client's own last errors (the phone apps keep theirs; the web's are already on the server). */
   clientErrors?: string[];
+  /** The client's performance lines (the iPhone app: MetricKit's last day and hangs); go with `errors`. */
+  clientPerf?: string[];
   screenshot?: string | null;
   id?: string;
   now?: number;
@@ -362,7 +367,9 @@ export function buildReport(input: BuildInput): Report {
     };
   }
   if (include.errors) {
-    const client = [...clientErrorsOf(input.person), ...(input.clientErrors ?? []).filter((x) => typeof x === 'string').slice(-10).map((x) => x.slice(0, 2000))].map(m);
+    // The client's performance lines go after its errors, each marked `perf:` (the schema stays as the receiver knows it).
+    const perf = (input.clientPerf ?? []).filter((x) => typeof x === 'string' && x.trim()).slice(-PERF_LINES).map((x) => `perf: ${x.slice(0, PERF_LINE_MAX)}`);
+    const client = [...clientErrorsOf(input.person), ...(input.clientErrors ?? []).filter((x) => typeof x === 'string').slice(-10).map((x) => x.slice(0, 2000)), ...perf].map(m);
     const service = serviceLinesFor(task?.id).map(m);
     if (client.length || service.length) report.errors = { ...(client.length ? { client } : {}), ...(service.length ? { service } : {}) };
   }

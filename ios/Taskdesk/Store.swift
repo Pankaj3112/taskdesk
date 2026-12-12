@@ -570,7 +570,7 @@ final class Store: ObservableObject {
     /// One list from the cache, made with `make` when it is not there yet.
     private func memo<T>(_ key: WritableKeyPath<Lists, T?>, _ make: () -> T) -> T {
         if let v = freshLists()[keyPath: key] { return v }
-        let v = make()
+        let v = Perf.interval("lists") { make() }
         if lists == nil { lists = Lists() }
         lists?[keyPath: key] = v
         return v
@@ -670,9 +670,11 @@ final class Store: ObservableObject {
     /// without the pinned ones; Active is Needs you, then Working (unless Working is its own chip). Also "Share to…".
     func listed(_ v: Section4) -> [TaskItem] {
         if let l = freshLists().listed[v] { return l }
-        let pins = v == .archived || v == .todos ? [] : pinnedTasks
-        let rest = v == .input && me?.workingChip != true ? needsInput + working : list(v)
-        let l = pins + (pins.isEmpty ? rest : rest.filter { !isPinned($0) })
+        let l = Perf.interval("lists") { () -> [TaskItem] in
+            let pins = v == .archived || v == .todos ? [] : pinnedTasks
+            let rest = v == .input && me?.workingChip != true ? needsInput + working : list(v)
+            return pins + (pins.isEmpty ? rest : rest.filter { !isPinned($0) })
+        }
         if lists == nil { lists = Lists() }
         lists?.listed[v] = l
         return l
@@ -691,6 +693,8 @@ final class Store: ObservableObject {
 
     /// The list on screen: the Mac's tasks with the local changes the Mac does not show yet.
     private func publish() {
+        let signpost = Perf.begin("list publish")
+        defer { Perf.end("list publish", signpost) }
         let now = Date()
         local = local.filter { id, l in now.timeIntervalSince(l.at) < Self.keep && !l.patch.shown(in: server.first { $0.id == id }) }
         let next: [TaskItem] = server.compactMap { t in

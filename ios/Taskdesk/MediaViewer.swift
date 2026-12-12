@@ -12,7 +12,9 @@ enum MediaCache {
         guard let r = api.mediaRequest(path), let data = try? await api.data(r), let raw = UIImage(data: data) else { return nil }
         // Decoded here, off the main thread: a UIImage from data decodes when it is first drawn, on the main thread, and
         // a full-size screenshot then cost a hitch right while the chat scrolled to it.
+        let signpost = Perf.begin("image decode")
         let img = await raw.byPreparingForDisplay() ?? raw
+        Perf.end("image decode", signpost)
         images[path] = img
         return img
     }

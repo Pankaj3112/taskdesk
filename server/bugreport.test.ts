@@ -71,6 +71,17 @@ test('buildReport: parts can be left out; preview hides the image bytes', () => 
   assert.equal(br.screenshotOf('data:image/png;base64,AAAA'), null, 'not a PNG');
 });
 
+test('buildReport: the phone\'s performance lines go after its errors, marked, only with errors', () => {
+  const perf = ['day 2026-12-10T00:00:00Z – 2026-12-11T00:00:00Z: scroll hitches 4.2 ms/s, no hangs', 'hang 2026-12-11T08:00:00Z 1200 ms: Taskdesk +0x1a2b < SwiftUI +0x99', ...Array.from({ length: 8 }, (_, i) => `hang ${i}`)];
+  const r = br.buildReport({ person: null, text: 'Slow', clientErrors: ['GET /api/tasks: offline'], clientPerf: perf });
+  const client = r.errors?.client ?? [];
+  assert.equal(client.at(-7), 'GET /api/tasks: offline');
+  assert.equal(client.filter((l) => l.startsWith('perf: ')).length, 6, 'at most six lines');
+  assert.equal(client.at(-1), 'perf: hang 7');
+  const off = br.buildReport({ person: null, text: 'Slow', clientPerf: perf, include: { errors: false } });
+  assert.equal(off.errors, undefined);
+});
+
 test('deliver: sent, refused on 400, kept on anything else', async () => {
   const a = await br.sendReport({ person: null, text: 'one' }, ok());
   assert.equal(a.status, 'sent');

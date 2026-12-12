@@ -1022,7 +1022,7 @@ struct API {
     func tasks(etag: String? = nil) async throws -> (tasks: [TaskItem]?, etag: String?) {
         let r = try await exchange("/api/tasks?archived=none", timeout: 10, ifNoneMatch: etag)
         if r.notModified { return (nil, r.etag ?? etag) }
-        return (try JSONDecoder().decode([TaskItem].self, from: r.data), r.etag)
+        return (try Perf.interval("list decode") { try JSONDecoder().decode([TaskItem].self, from: r.data) }, r.etag)
     }
     /// One page of the archive, newest first (`before`: the last page's `next`; nil `next`: no more).
     func archive(before: String? = nil) async throws -> ArchivePage {

@@ -20,6 +20,9 @@ paths:
   - "ios/Taskdesk/MacView.swift"
   - "ios/Taskdesk/VaultView.swift"
   - "android/app/src/main/java/dev/taskdesk/mobile/ui/Markdown.kt"
+  - "ios/Taskdesk/Perf.swift"
+  - "ios/TaskdeskUITests/ScrollPerfTests.swift"
+  - "scripts/ios-perf-summary.mjs"
 ---
 
 Smooth scrolling and typing in the phone apps. The iPhone chat is a plain `VStack` (not lazy, see the comment in `TaskDetailView.body`), so every redraw of `TaskDetailView` reaches up to 60 messages. Rules that keep it smooth:
@@ -46,5 +49,11 @@ The iPhone's data layer (less work per poll, fast taps):
 - Scene phase (`TaskdeskApp`): the polls stop only in the background; `.inactive` (Control Center, Face ID, the app switcher) stops and restarts nothing. Back after less than 30 s in the background (`Store.quickReturn`), `start(quick:)` skips the connection reset, the offline reset, `loadMe` and `Push.checkVault`.
 - `/api/vault`: `ApprovalCenter` is the one reader (its poll every 6 s, with ETag; `loading` set before the request). `ApprovalsCard` reads `ApprovalCenter.vault` and asks it to read again only when its copy is older than 3 s; `Push.checkVault` uses the same answer. Settings pages that poll (`MacView`, `VaultView`) use a `.task` loop that skips a turn while a load is under way, never a `Timer.publish` kept in the view.
 - The URLSession has no cache (`urlCache = nil`): the app keeps its own copies and sends its own ETags.
+
+Measuring it (`Perf.swift`):
+
+- Signposts (`OSSignposter`, subsystem = the bundle id, category `perf`; Instruments' os_signpost and Points of Interest show them): `list decode` (`API.tasks`), `list publish` (`Store.publish`), `lists` (a derived list made again, `Store.memo`/`listed`), `markdown` and `markdown inline` (a parse on a cache miss only), `image decode` (`MediaCache.image`). While nobody traces, `Perf.interval` is one `isEnabled` check; nothing is logged. The chat's own load and derive get theirs once the chat's rework (#1752) is in (`ChatModel.derive`/`load`, follow-up).
+- MetricKit (`PerfMetrics`, registered in `TaskdeskApp.init`): the last day's scroll hitch ratio (ms/s), hang time histogram, mean launch (first draw) and resume time, and the last 3 hangs with the main thread's stack (`Binary +0xoffset`, at most 30 frames, the frame with the most samples at each level), kept in Application Support/`perf.json` (`PerfStore`). Nothing is sent by itself: the bug report sheet shows them under Performance and sends them as `clientPerf` with "Errors and logs" (docs/bug-reports.md). MetricKit delivers at most daily and only on a real device (TestFlight), never in the simulator; the past payloads are read at start too.
+- CI (`.github/workflows/ios.yml`, "Scroll measurement"): `ScrollPerfTests` launches the demo with `-demoLong 1` (Demo.swift: the task "Write the v2.5 release notes" with 82 rows of markdown, code, tables and tool steps, and 40 more tasks), measures `XCTOSSignpostMetric.scrollingAndDecelerationMetric` for the list and the chat (5 flings each way) and `XCTClockMetric` for opening the chat, and `scripts/ios-perf-summary.mjs` puts the numbers into the run's summary. No limits, never red (`continue-on-error`); Debug build in the simulator, so compare runs with each other, not with a phone.
 
 See also (notes that name the same files; read them before you change shared rules): `chat-load`, `phone-listener-ios-push`, `mac-guard`, `connectors-logins`, `protected-connectors`, `task-list-sync`.

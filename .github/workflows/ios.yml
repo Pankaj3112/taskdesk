@@ -9,7 +9,7 @@ on:
   # After the merge: every shot (PRs take only the checked ones, scripts/ios-shots.sh SHOTS_SET).
   push:
     branches: [master]
-    paths: ['ios/**', 'mesh/**', 'scripts/mesh-ios.sh', 'scripts/mesh-go.sh', 'web/view.cases.json', 'web/connection.cases.json', 'web/picker.cases.json', 'web/quote.cases.json', 'web/multiask.cases.json', 'web/voicebubble.cases.json', 'web/serverinfo.cases.json', 'web/care.cases.json', 'web/plan.cases.json', 'web/issues.cases.json', 'web/sharetargets.cases.json', 'web/takeover.cases.json', 'web/netlinks.cases.json', 'server/shown.cases.json', 'server/mobile.ts', 'server/browser.ts', 'scripts/ios-shots.sh', 'native/applespeech.swift', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'mesh/**', 'scripts/mesh-ios.sh', 'scripts/mesh-go.sh', 'web/view.cases.json', 'web/connection.cases.json', 'web/picker.cases.json', 'web/quote.cases.json', 'web/multiask.cases.json', 'web/voicebubble.cases.json', 'web/serverinfo.cases.json', 'web/care.cases.json', 'web/plan.cases.json', 'web/issues.cases.json', 'web/sharetargets.cases.json', 'web/takeover.cases.json', 'web/netlinks.cases.json', 'server/shown.cases.json', 'server/mobile.ts', 'server/browser.ts', 'scripts/ios-shots.sh', 'scripts/ios-perf-summary.mjs', 'native/applespeech.swift', '.github/workflows/ios.yml']
 
 permissions:
   contents: read
@@ -119,6 +119,24 @@ jobs:
           DEV="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone 16") or x["name"].startswith("iPhone 17")))')"
           xcodebuild test-without-building -project Taskdesk.xcodeproj -scheme Taskdesk -destination "id=$DEV" -derivedDataPath build \
             -only-testing:TaskdeskUITests/PhoneConnectionUITests -testLanguage en -testRegion US -quiet
+      - name: Scroll measurement (ScrollPerfTests)
+        timeout-minutes: 8
+        # Stutter in numbers (.claude/rules/mobile-smooth.md, "Measuring it"): scroll hitches of the list and the long
+        # chat and the chat's open time, in the demo with -demoLong, into the run's summary (scripts/ios-perf-summary.mjs).
+        # No limits and never red: the simulator on a shared runner is too noisy for one; a broken measurement says so in
+        # the summary. The Debug build of the step above (the demo is debug-only): compare runs, not devices. About 2 min.
+        continue-on-error: true
+        working-directory: ios
+        run: |
+          DEV="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone 16") or x["name"].startswith("iPhone 17")))')"
+          set +e
+          xcodebuild test-without-building -project Taskdesk.xcodeproj -scheme Taskdesk -destination "id=$DEV" -derivedDataPath build \
+            -only-testing:TaskdeskUITests/ScrollPerfTests -testLanguage en -testRegion US > "$RUNNER_TEMP/scroll-perf.log" 2>&1
+          code=$?
+          set -e
+          grep -E "measured \[|error:|' (passed|failed) " "$RUNNER_TEMP/scroll-perf.log" || tail -40 "$RUNNER_TEMP/scroll-perf.log"
+          node ../scripts/ios-perf-summary.mjs "$RUNNER_TEMP/scroll-perf.log" "$code" >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
       - name: Screenshots
         # A PR: only the shots that are checked (about 1 min), unless it has the label ios-shots. master: all of them.
         env:

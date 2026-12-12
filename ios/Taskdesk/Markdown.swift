@@ -41,7 +41,7 @@ struct Markdown: View {
     static func blocks(_ text: String) -> [Block] {
         let key = text as NSString
         if let hit = parsed.object(forKey: key) { return hit.value }
-        let b = parse(text)
+        let b = Perf.interval("markdown") { parse(text) }
         parsed.setObject(Box(b), forKey: key)
         return b
     }
@@ -166,7 +166,7 @@ struct Markdown: View {
     static func inline(_ s: String) -> AttributedString {
         let key = s as NSString
         if let hit = inlined.object(forKey: key) { return hit.value }
-        let a = renderInline(s)
+        let a = Perf.interval("markdown inline") { renderInline(s) }
         inlined.setObject(Box(a), forKey: key)
         return a
     }

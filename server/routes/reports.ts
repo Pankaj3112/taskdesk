@@ -41,6 +41,7 @@ function inputOf(ctx: Ctx, body: Record<string, unknown>): BuildInput | { error:
     include,
     client: (body.client && typeof body.client === 'object' ? body.client : undefined) as ClientInfo | undefined,
     clientErrors: Array.isArray(body.clientErrors) ? (body.clientErrors as unknown[]).filter((x): x is string => typeof x === 'string') : undefined,
+    clientPerf: Array.isArray(body.clientPerf) ? (body.clientPerf as unknown[]).filter((x): x is string => typeof x === 'string') : undefined,
     screenshot: typeof body.screenshot === 'string' ? body.screenshot : null,
   };
 }
