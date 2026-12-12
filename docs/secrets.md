@@ -23,30 +23,34 @@ Secrets never go to the phones' website vault payloads (`phoneVaultsOf`) and nev
 Every reader goes through one function, which knows the levels:
 
 - In the service: `serverSecret(person, name)` (`server/secrets.ts`): model providers (`providers.ts` `readKey`/`readKeyFor`), voice, messenger bot tokens (`channels.ts`), the Secrets page's check. Only "Fills at once".
-- In the kit (`kit/lib/secrets.mjs`): `taskdesk secret get/set/rm/list/check`, `taskdesk headers`, `taskdesk run`, the connector gateway and the providers' `apiKeyHelper` (`taskdesk secret get NAME`). The kit asks the service over loopback (`/kitapi/secret/*`, `server/kitlink.ts`), with the person's own kit key. "Asks you" goes along with the session's `TASKDESK_TASK` and waits for the approval (about 40 s); without a task it is refused with the reason, and so is "Never for agents".
+- In the kit (`kit/lib/secrets.mjs`): `taskdesk secret get/set/rm/list/check`, `taskdesk headers`, `taskdesk run`, the connector gateway and the providers' `apiKeyHelper` (`taskdesk secret get NAME`). The kit asks the service over loopback (`/kitapi/secret/*`, `server/kitlink.ts`), with the person's own kit key. "Asks you" goes along with the session's `TASKDESK_TASK` and `TASKDESK_TASK_KEY` (the task's own key, the same one its MCP calls carry, `server/authz.ts` `mcpTokenFor`; a task's id alone is not enough) and waits for the approval (about 40 s); without them it is refused with the reason, and so is "Never for agents".
 
-The kit's link (`TASKDESK_KIT_VAULT` in its own store: the Keychain on a Mac, `secrets.json` elsewhere) holds the service's loopback address and the person's key; the service keeps only the key's hash (`<data>/kit-links.json`). The service writes it at every start: on a computer into its own user's store, on a shared server through each person's kit (`taskdesk secret link --stdin`), never as root into their files. A test instance (its data under the tmp dir) never writes it; `TASKDESK_KIT_LINK=on|off` overrides.
+The kit's link (`TASKDESK_KIT_VAULT` in its own store: the Keychain on a Mac, `secrets.json` elsewhere) holds the service's loopback address and the person's key; the service keeps only the key's hash (`<data>/kit-links.json`). The service checks it at once at every start (key and address; `taskdesk secret link --hash` prints both) and writes a new one when either differs: on a computer into its own user's store, on a shared server through each person's kit (`taskdesk secret link --stdin`), never as root into their files. Only the service on the default port (5270) hands out links, so a second instance cannot take the kit over; `TASKDESK_KIT_LINK=on|off` overrides (a real install on another port sets `on`).
 
-Without a link, or while the service does not answer, the kit reads its own store as before. Storing a key then fails with the reason, so no copy appears that the vaults do not know. The kit's own entries (the link, `TASKDESK_KIT_GATEWAY_TOKEN`, the GitHub App token) always stay in its store.
+Every kit API answer carries `kitapi: 1`. Without a link, while the service does not answer, or when something else answers (an older Taskdesk after a rollback, a 404): the kit counts as not linked and reads its own store, within the guards below. Storing a key then fails with the reason ("Taskdesk does not answer at …, so the key was not stored"), so no copy appears that the vaults do not know. The kit's own entries (the link, `TASKDESK_KIT_GATEWAY_TOKEN`, the GitHub App token) always stay in its store. There is no switch to skip the vaults.
+
+### Old copies
+
+An old copy in the kit's store is read only for a key the vaults keep at "Fills at once" with the value it had at the move. When a key goes to "Asks you" or "Never", gets a new value, or is deleted, its old copy goes: on a computer or a one-person server the service deletes it at once (same user; only a service that linked the kit), on a shared server the person's kit does (`taskdesk secret tidy`, which the service runs), and the kit itself on every list answer. The list says why for each such key (`level`, `replaced`, archived, `conflict`); the kit keeps that in `~/.config/taskdesk/vault-state.json` (no values) and never reads the old copy of those names, also while the service does not answer. A conflict's copy stays until the person picks a value.
 
 ## The move
 
 One time, by itself, at the service's start (`server/secretmigrate.ts`), for each person:
 
-1. The kit's store: the Keychain items of service `taskdesk` on a Mac, `secrets.json` elsewhere, with other services' keys too.
+1. The kit's store: on a Mac the Keychain items of service `taskdesk` and of every other service the kit stored keys under (`--service`, named in `secrets-meta.json`), `secrets.json` elsewhere. Never the kit's and the app's own services (accounts, backups, Chrome, the vaults' keys, `taskdesk-claude-tokens`); items of those an earlier version moved are removed from the vaults at the start.
 2. On a shared server, the provider keys kept per person (`providers/<person>/`). On a one-person server, the keys of its env file (`TASKDESK_SECRET_<NAME>`).
 3. Messenger bot tokens move when they are first read (`MESSENGER_TELEGRAM_TOKEN`, `MESSENGER_DISCORD_TOKEN`, `MESSENGER_SLACK_BOT_TOKEN`, `MESSENGER_SLACK_APP_TOKEN`, `MESSENGER_EMAIL_PASSWORD`).
 
-Every key keeps its name and goes to "Fills at once" (agents used all of them at once before). The move is safe to run again: a key the vaults have keeps its value there, and a key deleted there stays deleted. One key that fails never stops the others, and the next start tries again (`<data>/secrets-migration.json`). There are no lists of exceptions.
+Every key keeps its name and goes to "Fills at once" (agents used all of them at once before). The server's own copies go in first (provider key files, the env file), so for a provider key in two places the one Taskdesk used wins. The move is safe to run again: a key the vaults have keeps its value there; when an older store holds another value for it, the secret gets a note (`conflict`, it shows as needing the person in Settings › Secrets) and a new value settles it. A key deleted there stays deleted. One key that fails never stops the others, and the next start tries again (`<data>/secrets-migration.json`). There are no lists of exceptions.
 
-The old copies are read only from then on: nothing writes or deletes them, and a key not in the vaults is still read from them until `OLD_STORES_UNTIL` (2027-06-30, `server/secrets.ts`). A later release removes them.
+Otherwise the old copies stay, read only (see "Old copies"), and a key not in the vaults is still read from them until `OLD_STORES_UNTIL` (2027-06-30, `server/secrets.ts`). A later release removes them.
 
 ## Agents
 
 - `taskdesk secret set NAME` (or the app's `POST /api/secrets/set`) stores a key at "Fills at once"; an existing key keeps its level.
 - `taskdesk secret get NAME` reads it at its level; exit code 3 and the reason when the level refuses.
 - `taskdesk secret list --json` lists names, levels and checks, never a value, and reads no value (no approval is asked for a list).
-- Delete, another level and reveal are the person's own clicks.
+- Delete, another level and reveal are the person's own clicks. `taskdesk secret rm` deletes only a copy on this computer; the kit API has no delete.
 
 ## API
 
@@ -65,4 +69,4 @@ The old copies are read only from then on: nothing writes or deletes them, and a
 
 ## Tests
 
-`server/secrets.test.ts` (storage, sealing, levels and approvals, the kit API, the move: idempotent and partly failing, messengers, "Used by", the date) and `kit/test/vaultlink.test.mjs` (the kit's reading paths: vault first, the old copy, deleted keys, refusals, Taskdesk not answering, the link).
+`server/secrets.test.ts` (storage, sealing, levels and approvals, the kit API, the move: idempotent and partly failing, messengers, "Used by", the date) and `kit/test/vaultlink.test.mjs` (the kit's reading paths: vault first, the old copy, deleted keys, refusals, Taskdesk not answering, the link, old copies after a level change, a new value or a delete while the service is down, a Mac's other services with a fake Keychain).

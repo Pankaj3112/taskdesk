@@ -420,6 +420,7 @@ export async function startDevServer(task: Task, name: string, waitMs = 45_000):
       fs.mkdirSync(LOGS(), { recursive: true });
       const fd = fs.openSync(path.join(LOGS(), `${unit}.log`), 'w');
       const env = cleanEnv();
+      delete env.TASKDESK_TASK_KEY;
       delete env.TASKDESK_TASK; // not ended with the task's session (cleanup.ts); Taskdesk stops it with the task
       const child = spawn('/bin/bash', ['-lc', script], { cwd: launch.root, env, detached: true, stdio: ['ignore', fd, fd] });
       fs.closeSync(fd);

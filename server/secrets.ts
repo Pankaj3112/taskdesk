@@ -19,7 +19,8 @@ import { caps } from './mode.ts';
 import { type Level, type StoredItem, type StoredVault, LEVELS, SECRET_NAME, SECRET_SERVICE, archivedSecretOf, createVault, deleteItem, hasDevice, moveItem, noteSecret, openSecretValue, putItem, secretItemsOf, storedVaults } from './pwstore.ts';
 import { activeSecretValue, requestSecret, waitForLogin, getLoginGrant } from './sitelogins.ts';
 import { readProviderKey } from './tokenstore.ts';
-import { keychainRead, setLocalOnly } from '../kit/lib/secrets.mjs';
+import { OWN as KIT_OWN_SERVICES, keychainRead, setLocalOnly } from '../kit/lib/secrets.mjs';
+import { mcpTokenOk } from './authz.ts';
 import { checkFor, headersFor } from '../kit/lib/secretcheck.mjs';
 
 // This process is the service: it reads its vaults itself; the kit's functions it imports must never call it back.
@@ -33,6 +34,9 @@ export const oldStoresRead = (now = Date.now()) => now < Date.parse(`${OLD_STORE
 export const DEFAULT_SERVICE = 'taskdesk';
 /** The kit's own entries: they stay in the kit's local store (the link to this service, the gateway key). */
 export const KIT_OWN = new Set(['TASKDESK_KIT_VAULT', 'TASKDESK_KIT_GATEWAY_TOKEN', 'GITHUB_APP_TOKEN']);
+/** Services the kit and the app keep for themselves (kit/lib/secrets.mjs OWN: accounts, backups, Chrome cookies, the
+ *  vaults' own keys, the Claude logins the app adds, server/accounts.ts LOCAL_TOKENS): never a secret in a vault. */
+export const OWN_SERVICES: ReadonlySet<string> = KIT_OWN_SERVICES;
 /** The name a new secrets vault gets per level (the person may rename it; found again by its secrets). */
 const VAULT_NAMES: Record<Level, string> = { free: 'Keys', approval: 'Keys (asks you)', never: 'Keys (never for agents)' };
 
@@ -48,6 +52,7 @@ export function checkName(name: unknown, service: unknown = DEFAULT_SERVICE): { 
   if (!SECRET_NAME.test(n)) throw new Error('A secret name has letters, digits and . _ @ - only (like LINEAR_API_KEY).');
   if (!SECRET_SERVICE.test(s)) throw new Error('Not a service name.');
   if (s === DEFAULT_SERVICE && KIT_OWN.has(n)) throw new Error(`${n} is the kit's own and stays on its computer.`);
+  if (OWN_SERVICES.has(s)) throw new Error(`${s} is Taskdesk's own and stays on its computer.`);
   return { name: n, service: s };
 }
 
@@ -81,7 +86,11 @@ export function putSecret(person: string, input: { name: unknown; service?: unkn
   if (input.value.length > 64 * 1024 || input.value.includes('\0')) throw new Error('That is not a key.');
   const had = findSecret(person, name, service);
   if (had) {
-    const item = putItem(person, had.vault.slug, { id: had.item.id, value: input.value, ...(typeof input.title === 'string' && input.title.trim() ? { title: input.title } : {}) });
+    putItem(person, had.vault.slug, { id: had.item.id, value: input.value, ...(typeof input.title === 'string' && input.title.trim() ? { title: input.title } : {}) });
+    // A new value: an old copy on the kit's computer is stale from now on, and a conflict of the move is settled.
+    noteSecret(person, had.vault.slug, had.item.id, { replaced: Date.now(), conflict: null });
+    oldCopyChanged(person, service, name, 'replaced');
+    const item = findSecret(person, name, service)!.item;
     return { vault: had.vault, item, created: false };
   }
   const vault = secretsVault(person, input.level ?? 'free');
@@ -93,7 +102,19 @@ export function putSecret(person: string, input: { name: unknown; service?: unkn
 export function removeSecret(person: string, name: string, service = DEFAULT_SERVICE): boolean {
   const f = findSecret(person, name, service);
   if (!f) return false;
-  return deleteItem(person, f.vault.slug, f.item.id, true);
+  const ok = deleteItem(person, f.vault.slug, f.item.id, true);
+  if (ok) oldCopyChanged(person, service, name, 'archived');
+  return ok;
+}
+
+/**
+ * A key changed in the vaults (another level, a new value, deleted): its old copy in the kit's store must not be read
+ * again and goes (docs/secrets.md "Old copies"). On a computer or a one-person server the kit's store is this user's:
+ * done here. On a shared server the person's kit does it (`taskdesk secret tidy`). Only a service that linked the kit
+ * touches its store (secretmigrate.ts forgetOldCopy), never a test instance.
+ */
+function oldCopyChanged(person: string, service: string, name: string, why: string) {
+  void import('./secretmigrate.ts').then((m) => m.forgetOldCopy(person, service, name, why)).catch(() => {});
 }
 
 /** Another level: the secret moves into the person's vault of that level. Out of a free vault only (the server can
@@ -107,6 +128,7 @@ export function setSecretLevel(person: string, name: string, service: string, le
   if (level !== 'free' && !hasDevice(person)) throw new Error('A key that asks you, or never goes to agents, opens on your devices: set up the phone app or this computer first (Settings › Passwords › Your devices).');
   const to = secretsVault(person, level as Level);
   const item = moveItem(person, f.vault.slug, f.item.id, to.slug);
+  if (level !== 'free') oldCopyChanged(person, service, name, level as string);
   return { vault: to, item };
 }
 
@@ -116,16 +138,19 @@ export type ReadResult =
 
 /**
  * A read by a program or an agent (the kit's `taskdesk secret get`, headers, run, the gateway): by the level of the
- * secret's vault. `task`: the task the program runs in (TASKDESK_TASK); an "Asks you" key needs one, and its
- * approval holds for that task. `wait`: how long to wait for that approval (ms).
+ * secret's vault. `task`: the task the program runs in (TASKDESK_TASK) and `taskKey` its session's key
+ * (TASKDESK_TASK_KEY); an "Asks you" key needs both, and its approval holds for that task. `wait`: how long to wait
+ * for that approval (ms).
  */
-export async function readSecretFor(person: string, name: string, service: string, who: { by: string; task?: string; reason?: string; wait?: number }): Promise<ReadResult> {
+export async function readSecretFor(person: string, name: string, service: string, who: { by: string; task?: string; taskKey?: string; reason?: string; wait?: number }): Promise<ReadResult> {
   const f = findSecret(person, name, service);
   if (!f) return { ok: false, why: 'missing', message: `No secret ${name}.`, ...(archivedSecretOf(person, service, name) ? { migrated: true } : {}) };
   const v = f.vault;
   if (v.level === 'never') return { ok: false, why: 'never', message: `${name} is never given to agents or programs (${v.name}). The person can change its level in Settings › Secrets.` };
   const task = who.task ? getTask(who.task) : undefined;
-  const taskOk = !!task && (!isMultiplayer() || task.owner === person);
+  // The task must be the person's, and the call must come from its session: the task's own key (TASKDESK_TASK_KEY in
+  // its env, authz.ts mcpTokenFor), not just its id, which other tasks and programs can see.
+  const taskOk = !!task && (!isMultiplayer() || task.owner === person) && mcpTokenOk(task.id, who.taskKey);
   if (v.level === 'free') {
     try {
       const value = openSecretValue(person, v.slug, f.item.id);

@@ -20,31 +20,28 @@ const vl = await import('../lib/vaultlink.mjs')
 
 const LINK = JSON.stringify({ v: 1, url: 'http://127.0.0.1:5270', key: 'tdk_example' })
 
-/** A fake Taskdesk: answers from `vault`, records every call. */
+/** A fake Taskdesk: answers from `vault`, records every call. `vault[name]`: { value, level?, replaced?, conflict? }. */
 function fake(vault = {}, opts = {}) {
   const calls = []
+  const ans = (status, body) => ({ status, body: { ...body, kitapi: 1 } })
   sec._setCall((link, p, o = {}) => {
     calls.push({ p, body: o.body })
     if (opts.down) return { status: 0, body: null }
-    if (p === '/kitapi/secret/list') return { status: 200, body: { items: Object.keys(vault).map((k) => ({ service: 'taskdesk', name: k, level: vault[k].level ?? 'free', vault: 'keys', checkable: false })), archived: opts.archived ?? [] } }
+    if (opts.old) return { status: 403, body: { error: 'Forbidden' } }
+    if (p === '/kitapi/secret/list') return ans(200, { items: Object.keys(vault).map((k) => ({ service: vault[k].service ?? 'taskdesk', name: k, level: vault[k].level ?? 'free', vault: 'keys', checkable: false, ...(vault[k].replaced ? { replaced: true } : {}), ...(vault[k].conflict ? { conflict: true } : {}) })), archived: opts.archived ?? [] })
     if (p === '/kitapi/secret/get') {
       const v = vault[o.body.name]
-      if (!v) return { status: 404, body: { error: 'No secret.', ...(opts.archived?.includes(`taskdesk/${o.body.name}`) ? { migrated: true } : {}) } }
-      if (v.level === 'never') return { status: 403, body: { error: `${o.body.name} is never for agents.` } }
-      if (v.level === 'approval' && !o.body.task) return { status: 403, body: { error: `${o.body.name} asks you first: use it from a task.` } }
-      return { status: 200, body: { value: v.value, level: v.level ?? 'free' } }
+      if (!v) return ans(404, { error: 'No secret.', ...(opts.archived?.includes(`taskdesk/${o.body.name}`) ? { migrated: true } : {}) })
+      if (v.level === 'never') return ans(403, { error: `${o.body.name} is never for agents.` })
+      if (v.level === 'approval' && !(o.body.task && o.body.taskKey)) return ans(403, { error: `${o.body.name} asks you first: use it from a task.` })
+      return ans(200, { value: v.value, level: v.level ?? 'free' })
     }
     if (p === '/kitapi/secret/set') {
-      if (opts.refuseSet) return { status: 400, body: { error: 'refused' } }
+      if (opts.refuseSet) return ans(400, { error: 'refused' })
       vault[o.body.name] = { value: o.body.value }
-      return { status: 200, body: { ok: true } }
+      return ans(200, { ok: true })
     }
-    if (p === '/kitapi/secret/rm') {
-      const had = !!vault[o.body.name]
-      delete vault[o.body.name]
-      return { status: 200, body: { ok: true, removed: had } }
-    }
-    return { status: 404, body: {} }
+    return ans(404, {})
   })
   return calls
 }
@@ -89,10 +86,15 @@ test('a refusal carries its reason; whether a key exists never reads it', () => 
   assert.throws(() => sec.readValueOrThrow('taskdesk', 'ASKS'), /asks you first/)
   process.env.TASKDESK_TASK = 't-1'
   try {
+    // The task's id alone is not enough: its session's key goes along.
+    assert.throws(() => sec.readValueOrThrow('taskdesk', 'ASKS'), /asks you first/)
+    process.env.TASKDESK_TASK_KEY = 'task-key-example'
     assert.equal(sec.readValueOrThrow('taskdesk', 'ASKS'), 'a')
     assert.equal(calls.at(-1).body.task, 't-1', 'the task goes along: the approval is per task')
+    assert.equal(calls.at(-1).body.taskKey, 'task-key-example')
   } finally {
     delete process.env.TASKDESK_TASK
+    delete process.env.TASKDESK_TASK_KEY
   }
   fake({ ASKS: { value: 'a', level: 'approval' } })
   const before = sec.listItems()
@@ -106,27 +108,97 @@ test('Taskdesk not answering: reads fall back to the old copy, storing is an err
   fake({}, { down: true })
   sec.keychainWrite('taskdesk', 'OFFLINE', 'old')
   assert.equal(sec.getItem('taskdesk', 'OFFLINE'), 'old')
-  assert.throws(() => sec.setItem('taskdesk', 'NEW_ONE', 'x'), /does not answer/)
+  assert.throws(() => sec.setItem('taskdesk', 'NEW_ONE', 'x'), /does not answer at http:\/\/127\.0\.0\.1:5270, so the key was not stored/)
   assert.equal(sec.keychainRead('taskdesk', 'NEW_ONE'), null)
   fake({}, { refuseSet: true })
   assert.throws(() => sec.setItem('taskdesk', 'NEW_ONE', 'x'), /refused/)
 })
 
-test('storing and deleting go to the vaults; deleting also drops the old copy', () => {
+test('storing goes to the vaults and drops the old copy; deleting a vault key is the person\'s click', () => {
   const vault = {}
-  fake(vault)
+  const calls = fake(vault)
+  sec.keychainWrite('taskdesk', 'STORED', 'old')
   sec.setItem('taskdesk', 'STORED', 'v')
   assert.equal(vault.STORED.value, 'v')
-  assert.equal(sec.keychainRead('taskdesk', 'STORED'), null, 'no local copy')
+  assert.equal(sec.keychainRead('taskdesk', 'STORED'), null, 'the old copy went with the new value')
   sec.keychainWrite('taskdesk', 'STORED', 'old')
-  assert.equal(sec.deleteItem('taskdesk', 'STORED'), true)
-  assert.equal(vault.STORED, undefined)
-  assert.equal(sec.keychainRead('taskdesk', 'STORED'), null)
+  assert.deepEqual(sec.removeKey('taskdesk', 'STORED'), { local: true, inVault: true })
+  assert.equal(vault.STORED.value, 'v', 'the kit never deletes in the vaults')
+  assert.ok(!calls.some((c) => c.p === '/kitapi/secret/rm'))
   // The kit's own entries never go there.
-  const calls = fake({})
+  const c2 = fake({})
   sec.setItem('taskdesk', 'TASKDESK_KIT_GATEWAY_TOKEN', 'gw')
-  assert.equal(calls.length, 0)
+  assert.equal(c2.length, 0)
   assert.equal(sec.keychainRead('taskdesk', 'TASKDESK_KIT_GATEWAY_TOKEN'), 'gw')
+})
+
+test('another level, a new value or deleted: the old copy goes and is never read, also while Taskdesk is down', () => {
+  for (const n of ['RAISED', 'NEVERED', 'ROTATED', 'DELETED', 'CLASH', 'PLAIN']) sec.keychainWrite('taskdesk', n, `old-${n}`)
+  fake({ RAISED: { value: 'r', level: 'approval' }, NEVERED: { value: 'n', level: 'never' }, ROTATED: { value: 'new', replaced: true }, CLASH: { value: 'vault', conflict: true }, PLAIN: { value: 'old-PLAIN' } }, { archived: ['taskdesk/DELETED'] })
+  sec.listItems()
+  for (const n of ['RAISED', 'NEVERED', 'ROTATED', 'DELETED']) assert.equal(sec.keychainRead('taskdesk', n), null, `${n}: old copy deleted`)
+  assert.equal(sec.keychainRead('taskdesk', 'CLASH'), 'old-CLASH', 'a conflict keeps both until the person picks')
+  assert.equal(sec.keychainRead('taskdesk', 'PLAIN'), 'old-PLAIN', 'an unchanged free key keeps its copy (rollback)')
+  // Taskdesk goes down, and an old copy shows up again (another program, an older kit): still never read.
+  fake({}, { down: true })
+  for (const n of ['RAISED', 'NEVERED', 'ROTATED', 'DELETED']) sec.keychainWrite('taskdesk', n, `old-${n}`)
+  assert.throws(() => sec.readValueOrThrow('taskdesk', 'RAISED'), /Asks you.*does not answer/)
+  assert.throws(() => sec.readValueOrThrow('taskdesk', 'NEVERED'), /Never for agents/)
+  assert.throws(() => sec.readValueOrThrow('taskdesk', 'ROTATED'), /newer value/)
+  assert.throws(() => sec.readValueOrThrow('taskdesk', 'DELETED'), /deleted in Settings/)
+  assert.throws(() => sec.readValueOrThrow('taskdesk', 'CLASH'), /another value/)
+  assert.equal(sec.getItem('taskdesk', 'PLAIN'), 'old-PLAIN')
+  assert.equal(sec.hasSecret('DELETED'), false)
+  assert.equal(sec.hasSecret('RAISED'), true)
+  // An older Taskdesk after a rollback (no kit API marker): not linked, the same guards hold.
+  fake({}, { old: true })
+  assert.throws(() => sec.readValueOrThrow('taskdesk', 'NEVERED'), /Never for agents/)
+  assert.equal(sec.getItem('taskdesk', 'PLAIN'), 'old-PLAIN')
+  assert.throws(() => sec.setItem('taskdesk', 'NEW_TWO', 'x'), /does not know this kit's link/)
+  // The service on a computer: a change it made drops the copy at once.
+  sec.keychainWrite('taskdesk', 'LATER', 'old')
+  assert.equal(sec.dropLocalCopy('taskdesk', 'LATER', 'never'), true)
+  assert.equal(sec.keychainRead('taskdesk', 'LATER'), null)
+  assert.throws(() => sec.readValueOrThrow('taskdesk', 'LATER'), /Never for agents/)
+  // `secret tidy` deletes what a fresh list names.
+  sec.keychainWrite('taskdesk', 'TIDY_ME', 'old')
+  fake({ TIDY_ME: { value: 'v', replaced: true } })
+  assert.equal(sec.tidyNow(), 1)
+  assert.equal(sec.keychainRead('taskdesk', 'TIDY_ME'), null)
+})
+
+test('a Mac moves keys of every service the kit stored, never the kit\'s own or other programs\' items (fake Keychain)', () => {
+  const kc = new Map([
+    ['taskdesk/LINEAR_API_KEY', 'lin'],
+    ['acme-stripe/live', 'sk_live_example'],
+    ['taskdesk-claude-tokens/ann@example.com', 'oauth-token'],
+    ['taskdesk-vault/_single/keys', 'vault-key'],
+    ['Chrome Safe Storage/Chrome', 'not ours'],
+  ])
+  const arg = (a, f) => a[a.indexOf(f) + 1]
+  sec._setKeychain((a) => {
+    const k = `${arg(a, '-s')}/${arg(a, '-a')}`
+    if (a[0] === 'dump-keychain') return { ok: true, err: '', out: [...kc.keys()].map((x) => { const i = x.indexOf('/'); return `keychain: "/Users/x/login.keychain-db"\nversion: 512\nclass: "genp"\nattributes:\n    "acct"<blob>="${x.slice(i + 1)}"\n    "svce"<blob>="${x.slice(0, i)}"` }).join('\n') + '\nkeychain: "/Users/x/login.keychain-db"\nclass: "inet"\nattributes:\n    "acct"<blob>="web"\n    "srvr"<blob>="example.com"\n' }
+    if (a[0] === 'find-generic-password') return kc.has(k) ? { ok: true, out: `${kc.get(k)}\n`, err: '' } : { ok: false, out: '', err: '' }
+    if (a[0] === 'add-generic-password') return kc.set(k, Buffer.from(arg(a, '-X'), 'hex').toString('utf8')), { ok: true, out: '', err: '' }
+    if (a[0] === 'delete-generic-password') return { ok: kc.delete(k), out: '', err: '' }
+    return { ok: false, out: '', err: '' }
+  })
+  try {
+    sec.setLocalOnly(true)
+    // The kit stored acme-stripe/live itself (`--service`): its meta names the service.
+    sec.touchMeta('acme-stripe', 'live')
+    sec.touchMeta('taskdesk-claude-tokens', 'ann@example.com')
+    assert.deepEqual(sec.localValues().map((i) => `${i.service}/${i.name}=${i.value}`), ['taskdesk/LINEAR_API_KEY=lin', 'acme-stripe/live=sk_live_example'])
+  } finally {
+    sec._setKeychain(null)
+    sec.setLocalOnly(false)
+  }
+})
+
+test('the Keychain dump: generic passwords only, an item without an account is skipped', () => {
+  const dump = 'keychain: "k"\nclass: "genp"\nattributes:\n    "acct"<blob>="A"\n    "svce"<blob>="s1"\nkeychain: "k"\nclass: "genp"\nattributes:\n    "acct"<blob>=<NULL>\n    "svce"<blob>="s2"\nkeychain: "k"\nclass: "inet"\nattributes:\n    "acct"<blob>="B"\n    "svce"<blob>="s3"\n'
+  assert.deepEqual(sec.parseKeychainDump(dump), [{ service: 's1', account: 'A' }])
 })
 
 test('the link: loopback http only, v1', () => {

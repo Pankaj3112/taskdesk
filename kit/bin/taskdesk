@@ -6,7 +6,7 @@ import path from 'node:path'
 import { directory, search } from '../lib/catalog.mjs'
 import { protectConnector } from '../lib/protected.mjs'
 import { addConnector, annotate, renameConnector, applyAll, blockers, describe, loadConnectors, printHeaders, removeConnector, runServer, secretsOf } from '../lib/connectors.mjs'
-import { DEFAULT_SERVICE, checkItem, deleteItem, deleteSecret, getItem, listItems, listSecrets, localValues, ownSecret, promptSecret, readValueOrThrow, secretBackend, setItem, setLink, setSecret, setSecrets, vaultLink } from '../lib/secrets.mjs'
+import { DEFAULT_SERVICE, checkItem, getItem, listItems, listSecrets, localValues, ownSecret, promptSecret, readValueOrThrow, removeKey, secretBackend, setItem, setLink, setSecret, setSecrets, tidyNow, vaultLink } from '../lib/secrets.mjs'
 import { LINK_NAME, callLink } from '../lib/vaultlink.mjs'
 import { builtinSecret } from '../lib/googleclient.mjs'
 import { checkSecret, hasCheck } from '../lib/secretcheck.mjs'
@@ -100,10 +100,11 @@ store, the macOS Keychain (service "taskdesk") or ~/.config/taskdesk/secrets.jso
   secret get <NAME>          the value on stdout, for $(…) in scripts and agents (--service s: a Keychain-style service)
   secret check <NAME>        one cheap request to the service: does the key still work? (secret-checks.json, prefixes)
   secret import <file>       store a Google OAuth client file (client_secret_….json)
-  secret rm <NAME>           delete a key
+  secret rm <NAME>           delete a key kept on this computer (one in your vaults: Settings › Secrets)
   secret where               where keys are kept now
-  secret link [--stdin|--hash]  the link to Taskdesk's vaults (Taskdesk sets it; --hash prints only the key's hash)
+  secret link [--stdin|--hash]  the link to Taskdesk's vaults (Taskdesk sets it; --hash prints the key's hash and address)
   secret migrate [--json]    move this computer's own keys into the vaults (Taskdesk runs it; again changes nothing)
+  secret tidy                delete old copies the vaults replaced, raised or deleted (Taskdesk runs it)
   A read of a key that asks you waits for your approval in that task; exit 3 when it is not given (yet) or never is.
 
 GitHub (Taskdesk's GitHub App: only the repositories you pick, lib/github.mjs)
@@ -233,6 +234,14 @@ async function listAccounts() {
   )
   if (all.some(a => a.blockedUntil)) console.log(`\nLimits come from Claude's limit messages and each account's live usage (checked every 5 minutes). ${RESET_HINT} Switch anyway: taskdesk use <account> --force`)
   return
+}
+
+/** `taskdesk secret rm`: deletes the copy on this computer; one in the vaults is the person's click to delete. */
+function removeCommand(service, name) {
+  const label = service === DEFAULT_SERVICE ? name : `${service}/${name}`
+  const r = removeKey(service, name)
+  if (r.inVault) throw new Error(`${label} is in your vaults: deleting it is your click in Settings › Secrets.${r.local ? ' Its old copy on this computer is deleted.' : ''}`)
+  return console.log(r.local ? `Deleted ${label}` : `No key ${label}`)
 }
 
 async function main() {
@@ -459,7 +468,7 @@ async function main() {
       }
       if (service !== DEFAULT_SERVICE && (sub === 'set' || sub === 'rm')) {
         if (!name) throw new Error(`taskdesk secret ${sub} <NAME> --service s`)
-        if (sub === 'rm') return console.log(deleteItem(service, name) ? `Deleted ${service}/${name}` : `No key ${service}/${name}`)
+        if (sub === 'rm') return removeCommand(service, name)
         if (!flag('--stdin')) throw new Error('A key in another service goes in with --stdin.')
         const value = fs.readFileSync(0, 'utf8').replace(/\r?\n$/, '')
         if (!value) throw new Error('Nothing stored (empty input).')
@@ -474,14 +483,20 @@ async function main() {
           return console.log('Linked to Taskdesk.')
         }
         // Only the key's hash (Taskdesk checks whether the kit still has the key it gave), never the key.
+        // With the address it points at, so Taskdesk renews a link to another port.
         if (flag('--hash')) {
           const l = vaultLink()
-          return console.log(l ? crypto.createHash('sha256').update(l.key, 'utf8').digest('hex') : '')
+          return console.log(l ? `${crypto.createHash('sha256').update(l.key, 'utf8').digest('hex')} ${l.url}` : '')
         }
         const l = vaultLink()
         if (!l) return console.log('Not linked: keys stay in this computer\'s own store.')
         const r = callLink(l, '/kitapi/ping', {})
         return console.log(r.status === 200 ? `Linked to Taskdesk at ${l.url}: keys are in your vaults (Settings › Secrets).` : `Linked to ${l.url}, but it ${r.status === 0 ? 'does not answer' : `answered ${r.status}`}: keys are read from this computer's old copies until it does.`)
+      }
+      if (sub === 'tidy') {
+        // Taskdesk runs it after a key changed in the vaults (another level, a new value, deleted): the old copy here goes.
+        const n = tidyNow()
+        return console.log(n ? `Deleted ${n} old cop${n === 1 ? 'y' : 'ies'} on this computer.` : 'Nothing to tidy.')
       }
       if (sub === 'migrate') {
         // The one-time move of this store's keys into the vaults (server/secretmigrate.ts starts it; running it again
@@ -494,7 +509,7 @@ async function main() {
         const results = r.body?.results ?? []
         if (flag('--json')) return console.log(JSON.stringify({ results: results.map(({ service, name, status, error }) => ({ service, name, status, ...(error ? { error } : {}) })) }))
         const n = (st) => results.filter((x) => x.status === st).length
-        console.log(`Moved ${n('added')} key${n('added') === 1 ? '' : 's'} into your vaults; ${n('kept')} were there already${n('error') ? `; ${n('error')} failed (run again)` : ''}.`)
+        console.log(`Moved ${n('added')} key${n('added') === 1 ? '' : 's'} into your vaults; ${n('kept')} were there already${n('conflict') ? `; ${n('conflict')} had another value there (kept the vaults' one, see Settings › Secrets)` : ''}${n('error') ? `; ${n('error')} failed (run again)` : ''}.`)
         for (const x of results.filter((x) => x.status === 'error')) console.error(`  ${x.service === DEFAULT_SERVICE ? x.name : `${x.service}/${x.name}`}: ${x.error}`)
         return
       }
@@ -529,7 +544,7 @@ async function main() {
         console.log(`Stored ${name}. Run taskdesk apply to connect what was waiting for it.`)
         return
       }
-      if (sub === 'rm') return console.log(deleteSecret(name) ? `Deleted ${name}` : `No key ${name}`)
+      if (sub === 'rm') return removeCommand(DEFAULT_SERVICE, name)
       throw new Error('taskdesk secret set|get|check|list|rm')
     }
     case 'rename':

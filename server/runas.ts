@@ -324,7 +324,7 @@ export function attachCommand(unit: string, offset: number) {
 export type RelayStart = { attach: boolean; from: number; replay?: string[]; initResponse?: unknown; onChild?: (c: RelayChild) => void };
 
 /** Env of a Claude Code session that may go along as plain env; everything else of the SDK's env stays here. */
-const CLAUDE_ENV = /^(ANTHROPIC_MODEL|CLAUDE_CODE_[A-Z_]+|TASKDESK_SESSION|TASKDESK_TASK|TASKDESK_BOT_LEVEL|FORCE_COLOR|NO_COLOR)$/;
+const CLAUDE_ENV = /^(ANTHROPIC_MODEL|CLAUDE_CODE_[A-Z_]+|TASKDESK_SESSION|TASKDESK_TASK|TASKDESK_TASK_KEY|TASKDESK_BOT_LEVEL|FORCE_COLOR|NO_COLOR)$/;
 
 type SdkSpawnOptions = { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined>; signal: AbortSignal };
 

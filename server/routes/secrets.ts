@@ -57,6 +57,8 @@ export type SecretRow = {
   /** Taskdesk itself uses it (a provider, voice, a messenger) and cannot open it at this level. */
   serverCannot?: true;
   from?: string;
+  /** The move found another value for it in an older store (`from`): the person picks one (a new value settles it). */
+  conflict?: { at: number; from: string };
 };
 
 /** Every secret of the person, and the ones a connector waits for. */
@@ -82,6 +84,7 @@ export async function rowsOf(person: string): Promise<SecretRow[]> {
       checkable: checkableSecret(person, vault, item),
       ...(serverSide && vault.level !== 'free' ? { serverCannot: true as const } : {}),
       ...(m.from ? { from: m.from } : {}),
+      ...(m.conflict ? { conflict: m.conflict } : {}),
     };
   });
   // A key a connector needs, stored nowhere (not in the vaults, not in an older store): "No value yet".
@@ -99,7 +102,7 @@ export async function rowsOf(person: string): Promise<SecretRow[]> {
   return rows;
 }
 
-const needsMe = (r: SecretRow) => !!r.missing || r.check?.ok === false;
+const needsMe = (r: SecretRow) => !!r.missing || r.check?.ok === false || !!r.conflict;
 
 /** The shared count of what needs the person (Passwords, Secrets, Connectors), each thing once. */
 export async function needsOf(person: string): Promise<{ secrets: number; connectors: number; total: number }> {
