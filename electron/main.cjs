@@ -1860,6 +1860,9 @@ app.on('second-instance', (_e, argv) => {
   reopen();
   // Windows and Linux hand a taskdesk:// link to the running app as an argument; the Mac through open-url.
   if (!MAC) openProtocol(linux.protocolUrl(argv));
+  // TaskdeskSetup.exe run again while Taskdesk is installed starts it with --update-now instead of installing it anew
+  // (scripts/windows-setup/TaskdeskSetup.cs): look for a newer version at once, its steps in the update panel.
+  if (updater.wantsUpdateNow(argv)) updateNow();
 });
 app.on('open-url', (e, url) => {
   e.preventDefault();
@@ -2658,6 +2661,8 @@ app.whenReady().then(async () => {
       },
     });
     menu();
+    // Started by TaskdeskSetup.exe over an installed Taskdesk (see second-instance above).
+    if (updater.wantsUpdateNow(process.argv)) updateNow();
   }
   // Linux: start at sign-in and (AppImage) the menu entry with the taskdesk:// handler; the AppImage updates itself,
   // a .deb/.rpm hears of a new version (updater.setupLinux).

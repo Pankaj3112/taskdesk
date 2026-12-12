@@ -10,7 +10,9 @@ param(
   [Parameter(Mandatory)] [string] $VersionA,
   [string] $B,
   [string] $VersionB,
-  [switch] $Clean
+  [switch] $Clean,
+  # A's TaskdeskSetup.exe is our starter (scripts/windows-setup): install it twice at once, then once more over it.
+  [switch] $Starter
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/windows-props.ps1"
@@ -33,8 +35,18 @@ function Wait-For([string] $what, [scriptblock] $ok, [int] $seconds = 180) {
   throw "Timed out: $what"
 }
 
-# 1. Install A (silent, per person, no admin).
-Start-Process -FilePath (Join-Path $A 'TaskdeskSetup.exe') -ArgumentList '--silent' -Wait
+# 1. Install A (silent, per person, no admin). With -Starter twice at once: the second waits for the first (one
+# setup at a time) and then finds it installed; both end with 0.
+$setupA = Join-Path $A 'TaskdeskSetup.exe'
+if ($Starter) {
+  $one = Start-Process -FilePath $setupA -ArgumentList '--silent' -PassThru
+  $two = Start-Process -FilePath $setupA -ArgumentList '--silent' -PassThru
+  $one.WaitForExit(); $two.WaitForExit()
+  if ($one.ExitCode -ne 0 -or $two.ExitCode -ne 0) { throw "Two setups at once ended with $($one.ExitCode) and $($two.ExitCode)" }
+  Write-Host 'ok: two setups at once'
+} else {
+  Start-Process -FilePath $setupA -ArgumentList '--silent' -Wait
+}
 Wait-For "app-$VersionA installed" { Test-Path (Join-Path $root "app-$VersionA\Taskdesk.exe") }
 Wait-For 'Update.exe' { Test-Path (Join-Path $root 'Update.exe') }
 $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
@@ -53,6 +65,18 @@ function Check-Shortcut([string] $when) {
   Write-Host "ok: shortcut ($when) id $id, icon $icon"
 }
 Check-Shortcut 'installed'
+
+# 1b. With -Starter: the setup run again over the installed version leaves the install alone (Squirrel's own setup
+# deleted the whole folder and installed anew, ending a running app).
+if ($Starter) {
+  $mark = Join-Path $root 'kept-by-setup.txt'
+  Set-Content -Path $mark -Value 'x'
+  $again = Start-Process -FilePath $setupA -ArgumentList '--silent' -PassThru -Wait
+  if ($again.ExitCode -ne 0) { throw "The setup over the installed app ended with $($again.ExitCode)" }
+  if (-not (Test-Path $mark)) { throw 'The setup over the installed app installed it anew' }
+  Remove-Item $mark
+  Write-Host 'ok: setup over the installed version changes nothing'
+}
 
 # 2. The installed exe carries our icon and version (rcedit), not Electron's.
 $info = (Get-Item (Join-Path $root "app-$VersionA\Taskdesk.exe")).VersionInfo

@@ -290,6 +290,11 @@ function downloadedBytes(entries, version) {
   return most;
 }
 
+/** Started with --update-now (TaskdeskSetup.exe run over an installed Taskdesk): Update Now at once. */
+function wantsUpdateNow(argv) {
+  return (argv || []).some((a) => String(a) === '--update-now');
+}
+
 /** Update.exe of a Squirrel install: one folder above the running app-<version>\ folder. */
 function updateExe(execPath = process.execPath) {
   return path.resolve(path.dirname(execPath), '..', 'Update.exe');
@@ -694,4 +699,4 @@ function setupLinux({ app, net, shell, kind, appImage = process.env.APPIMAGE, re
   };
 }
 
-module.exports = { shownOf, channelOf, channelFile, updateChannel, setUpdateChannel, startChannel, firstChannel, ownChannel, pointerTag, isHotfixRelease, releaseSource, squirrelEvent, pickRelease, pickMacRelease, macAssets, MAC_ZIP, MAC_FEED, newer, downloadedBytes, updateExe, windowsIdentity, handleSquirrelEvent, setup, linuxAsset, pickLinuxRelease, parseSums, swapAppImage, setupLinux, REPO, SQUIRREL_ID };
+module.exports = { wantsUpdateNow, shownOf, channelOf, channelFile, updateChannel, setUpdateChannel, startChannel, firstChannel, ownChannel, pointerTag, isHotfixRelease, releaseSource, squirrelEvent, pickRelease, pickMacRelease, macAssets, MAC_ZIP, MAC_FEED, newer, downloadedBytes, updateExe, windowsIdentity, handleSquirrelEvent, setup, linuxAsset, pickLinuxRelease, parseSums, swapAppImage, setupLinux, REPO, SQUIRREL_ID };

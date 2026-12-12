@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { squirrelEvent, pickRelease, newer, downloadedBytes, updateExe, windowsIdentity, SQUIRREL_ID } = require('./updater.cjs');
+const { wantsUpdateNow, squirrelEvent, pickRelease, newer, downloadedBytes, updateExe, windowsIdentity, SQUIRREL_ID } = require('./updater.cjs');
 
 test('squirrelEvent reads the installer’s start arguments', () => {
   assert.equal(squirrelEvent(['Taskdesk.exe', '--squirrel-install', '0.1.5']), 'install');
@@ -491,4 +491,10 @@ test('hotfix desktop builds: edge skips release/X.Y builds, beta and stable take
   assert.deepEqual((await src('beta')).map((r) => r.tag_name), ['desktop-v0.4.215']);
   assert.deepEqual((await src('stable')).map((r) => r.tag_name), ['desktop-v0.4.215']);
   assert.equal(pickRelease(await src('stable'), '0.4.200', 'o/r').version, '0.4.215');
+});
+
+test('wantsUpdateNow: TaskdeskSetup.exe over an installed app passes --update-now', () => {
+  assert.equal(wantsUpdateNow(['Taskdesk.exe', '--update-now']), true);
+  assert.equal(wantsUpdateNow(['Taskdesk.exe', '--squirrel-install', '1.0.0']), false);
+  assert.equal(wantsUpdateNow(undefined), false);
 });

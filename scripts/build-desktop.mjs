@@ -38,6 +38,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createSigner, peFiles } from './windows-sign.mjs';
+import { buildSetup } from './windows-setup.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(path.join(root, 'package.json'));
@@ -86,6 +87,9 @@ if (args.includes('--fingerprint')) {
     // What the .deb/.rpm carry of our package repository.
     ...fs.readdirSync(path.join(root, 'deploy', 'linux')).sort().map((f) => `deploy/linux/${f}`),
     'scripts/windows-sign.mjs',
+    // The Windows download's starter around Squirrel's setup.
+    'scripts/windows-setup.mjs',
+    'scripts/windows-setup/TaskdeskSetup.cs',
     // The Taskdesk network's helper (Go), built into the app.
     ...meshSources(),
     // The service the macOS and Linux apps carry.
@@ -389,6 +393,19 @@ if (args.includes('--installer')) {
     noMsi: true,
     noDelta: true, // every update is the full package: simpler, and no older package needed at build time
   });
+  // The download is our starter around Squirrel's setup (scripts/windows-setup.mjs): a second run while one installs
+  // says so, and a run over an installed Taskdesk starts it with --update-now instead of installing it again.
+  const squirrelSetup = path.join(outRoot, 'SquirrelSetup.exe');
+  fs.renameSync(path.join(installer, 'TaskdeskSetup.exe'), squirrelSetup);
+  try {
+    buildSetup({ out: path.join(installer, 'TaskdeskSetup.exe'), squirrelSetup, version, icon: path.join(root, 'assets', 'Taskdesk.ico') });
+    if (signer) signer.sign([path.join(installer, 'TaskdeskSetup.exe')]);
+  } catch (err) {
+    console.error(`The setup starter failed: ${err.message}`);
+    process.exit(1);
+  } finally {
+    fs.rmSync(squirrelSetup, { force: true });
+  }
   for (const f of fs.readdirSync(installer)) console.log(`Installer: ${path.relative(root, path.join(installer, f))}`);
   if (!signer) console.log('Not signed (no AZURE_SIGNING_* or WINDOWS_CERT_FILE): SmartScreen warns on the first start.');
 }
