@@ -363,7 +363,9 @@ struct VoiceBubble: View {
     /// nothing (POST voice-retry); `look` says which one shows (#1254, as on the web).
     var cancel: (() -> Void)? = nil
     var retry: (() -> Void)? = nil
-    @EnvironmentObject private var store: Store
+    // The player's play/pause state only: its time (10 times a second while one plays) is observed by the playing
+    // bubble's clock and bar alone (VoicePlayer.progress), so the other bubbles do not redraw. The store is not observed
+    // either (its api only, on a tap).
     @ObservedObject private var player = VoicePlayer.shared
 
     /// Sent and on Taskdesk: it can be played (a message still on its way has no id yet).
@@ -439,7 +441,7 @@ struct VoiceBubble: View {
                 if playable {
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        player.toggle(voice.id, api: store.api)
+                        player.toggle(voice.id, api: Store.live?.api)
                     } label: {
                         Group {
                             if mine && player.loading {
@@ -468,21 +470,15 @@ struct VoiceBubble: View {
                 Text(tr("Voice message")).font(.caption.weight(.semibold)).foregroundStyle(Palette.info)
                 Spacer(minLength: 10)
                 if voice.seconds > 0 {
-                    Text(Self.clock(mine && (player.playing || player.time > 0) ? player.time : voice.seconds, min: mine ? 0 : 1))
-                        .font(.caption.monospacedDigit()).foregroundStyle(Palette.inkFaint)
+                    if mine {
+                        VoiceClock(progress: player.progress, playing: player.playing, seconds: voice.seconds)
+                    } else {
+                        Text(Self.clock(voice.seconds, min: 1)).font(.caption.monospacedDigit()).foregroundStyle(Palette.inkFaint)
+                    }
                 }
             }
             // While it plays: how far, as a thin bar under the head.
-            if mine && (player.playing || player.time > 0) {
-                GeometryReader { g in
-                    Capsule().fill(Palette.info.opacity(0.18))
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(Palette.info).frame(width: g.size.width * min(1, player.time / max(0.1, player.duration)))
-                        }
-                }
-                .frame(height: 3)
-                .transition(.opacity)
-            }
+            if mine { VoiceProgressBar(progress: player.progress, playing: player.playing, duration: player.duration) }
             if mine, let e = player.error { Text(e).font(.caption2).foregroundStyle(Palette.danger) }
         }
         .animation(.easeOut(duration: 0.2), value: mine && player.playing)
@@ -531,7 +527,13 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var current: String?
     @Published private(set) var playing = false
     @Published private(set) var loading = false
-    @Published private(set) var time: Double = 0
+    /// How far the voice message plays, in its own object: it changes 10 times a second, and only the playing bubble's
+    /// clock and bar observe it (all bubbles observe the player).
+    let progress = VoiceProgress()
+    private(set) var time: Double {
+        get { progress.time }
+        set { if progress.time != newValue { progress.time = newValue } }
+    }
     @Published private(set) var duration: Double = 1
     @Published private(set) var error: String?
 
@@ -615,6 +617,42 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             self.time = 0
             self.stopTicker()
             MediaAudio.shared.end(.voiceNote)
+        }
+    }
+}
+
+/// The playing voice message's time (VoicePlayer.progress).
+@MainActor
+final class VoiceProgress: ObservableObject {
+    @Published fileprivate(set) var time: Double = 0
+}
+
+/// The playing bubble's clock: its time while it plays (or paused part way), else its length.
+private struct VoiceClock: View {
+    @ObservedObject var progress: VoiceProgress
+    let playing: Bool
+    let seconds: Double
+    var body: some View {
+        Text(VoiceBubble.clock(playing || progress.time > 0 ? progress.time : seconds, min: 0))
+            .font(.caption.monospacedDigit()).foregroundStyle(Palette.inkFaint)
+    }
+}
+
+/// The playing bubble's thin bar of how far it played.
+private struct VoiceProgressBar: View {
+    @ObservedObject var progress: VoiceProgress
+    let playing: Bool
+    let duration: Double
+    var body: some View {
+        if playing || progress.time > 0 {
+            GeometryReader { g in
+                Capsule().fill(Palette.info.opacity(0.18))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Palette.info).frame(width: g.size.width * min(1, progress.time / max(0.1, duration)))
+                    }
+            }
+            .frame(height: 3)
+            .transition(.opacity)
         }
     }
 }
