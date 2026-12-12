@@ -1,28 +1,66 @@
 import SwiftUI
 import AVKit
 import UIKit
+import ImageIO
 
 /// Loaded images and their loader, shared by the chat and the full-screen viewer.
+/// The images live in an NSCache (safe from any thread, and it lets go of them when memory runs low). They are decoded
+/// and made smaller (at most `maxPixels` on the long side) off the main thread, so a chat with pictures never stalls
+/// while it scrolls. The aspect of each loaded image stays known, so its place in the chat keeps its height.
 @MainActor
 enum MediaCache {
-    static var images: [String: UIImage] = [:]
+    private nonisolated(unsafe) static let images: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.totalCostLimit = 150 * 1024 * 1024
+        return c
+    }()
+    private nonisolated(unsafe) static let aspects = NSCache<NSString, NSNumber>()
+    /// The long side of a kept image: sharp full screen and zoomed in on a phone, far less memory than a raw screenshot.
+    nonisolated static let maxPixels: CGFloat = 3072
+
+    /// A loaded image, if it is still kept.
+    nonisolated static func cached(_ path: String) -> UIImage? { images.object(forKey: path as NSString) }
+
+    /// Width / height of an image loaded before (also after the image itself was let go).
+    nonisolated static func aspect(_ path: String) -> CGFloat? {
+        aspects.object(forKey: path as NSString).map { CGFloat($0.doubleValue) }
+    }
+
+    private nonisolated static func keep(_ img: UIImage, _ path: String) {
+        let px = img.size.width * img.scale * img.size.height * img.scale
+        images.setObject(img, forKey: path as NSString, cost: Int(px * 4))
+        if img.size.height > 0 { aspects.setObject(NSNumber(value: Double(img.size.width / img.size.height)), forKey: path as NSString) }
+    }
+
+    /// Decodes and scales down off the main thread (ImageIO thumbnail, decoded at once).
+    nonisolated static func decode(_ data: Data, maxPixels: CGFloat = MediaCache.maxPixels) -> UIImage? {
+        let opts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithData(data as CFData, opts) else { return UIImage(data: data)?.preparingForDisplay() }
+        let thumb = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+        ] as CFDictionary
+        if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, thumb) { return UIImage(cgImage: cg) }
+        return UIImage(data: data)?.preparingForDisplay()
+    }
 
     static func image(_ path: String, api: API) async -> UIImage? {
-        if let img = images[path] { return img }
-        guard let r = api.mediaRequest(path), let data = try? await api.data(r), let raw = UIImage(data: data) else { return nil }
-        // Decoded here, off the main thread: a UIImage from data decodes when it is first drawn, on the main thread, and
-        // a full-size screenshot then cost a hitch right while the chat scrolled to it.
-        let img = await raw.byPreparingForDisplay() ?? raw
-        images[path] = img
+        if let img = cached(path) { return img }
+        guard let r = api.mediaRequest(path), let data = try? await api.data(r) else { return nil }
+        guard let img = await Task.detached(priority: .userInitiated, operation: { decode(data) }).value else { return nil }
+        keep(img, path)
         return img
     }
 
     /// A person's profile picture (`/avatar/<id>?v=…`, server/avatars.ts): the address changes with the picture, so a
     /// kept one never goes stale.
     static func avatar(_ path: String, api: API) async -> UIImage? {
-        if let img = images[path] { return img }
-        guard path.hasPrefix("/avatar/"), let r = api.request(path), let data = try? await api.data(r), let img = UIImage(data: data) else { return nil }
-        images[path] = img
+        if let img = cached(path) { return img }
+        guard path.hasPrefix("/avatar/"), let r = api.request(path), let data = try? await api.data(r) else { return nil }
+        guard let img = await Task.detached(priority: .userInitiated, operation: { decode(data, maxPixels: 256) }).value else { return nil }
+        keep(img, path)
         return img
     }
 
@@ -34,8 +72,9 @@ enum MediaCache {
 
     /// The file to share or save: an image as itself, a video downloaded to a temporary file.
     static func shareItem(_ path: String, api: API) async -> Any? {
-        if !Media.isVideo(path) { return await image(path, api: api) }
         guard let r = api.mediaRequest(path), let data = try? await api.data(r) else { return nil }
+        // An image goes out whole (the chat keeps a smaller copy).
+        if !Media.isVideo(path) { return await Task.detached(priority: .userInitiated, operation: { UIImage(data: data) }).value }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent((path as NSString).lastPathComponent)
         do { try data.write(to: url, options: .atomic) } catch { return nil }
         return url

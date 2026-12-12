@@ -2261,7 +2261,7 @@ struct RefText: View {
     let refs: [Int: String]
     /// The message's media, in the order the viewer swipes through them.
     let paths: [String]
-    @EnvironmentObject var store: Store
+    // Not observed: the store's every change (each list poll) built every chip again. Only its api is needed, on load.
     @State private var thumbs: [Int: UIImage] = [:]
     @State private var open: Int?
 
@@ -2280,7 +2280,7 @@ struct RefText: View {
             MediaViewer(paths: paths, index: o.id)
         }
         .task(id: refs) {
-            guard let api = store.api else { return }
+            guard let api = Store.live?.api else { return }
             for (n, p) in refs.sorted(by: { $0.key < $1.key }) where thumbs[n] == nil {
                 if let img = await MediaCache.image(p, api: api) { thumbs[n] = img }
             }
@@ -2388,7 +2388,7 @@ struct MediaList: View {
 struct MediaView: View {
     let path: String
     var onOpen: () -> Void = {}
-    @EnvironmentObject var store: Store
+    // The store is not observed (Store.live, only for its api): each list poll redrew every picture of the chat.
     @State private var image: UIImage?
     @State private var player: AVPlayer?
     /// Plays the video's sound also with the silent switch on, while it plays (MediaAudio).
@@ -2399,9 +2399,12 @@ struct MediaView: View {
         self.path = path
         self.onOpen = onOpen
         // Loaded images stay in memory, so a card that moves in the chat shows its image at once, at the same height.
-        if let img = MediaCache.images[path] {
+        if let img = MediaCache.cached(path) {
             _image = State(initialValue: img)
             if img.size.height > 0 { _aspect = State(initialValue: img.size.width / img.size.height) }
+        } else if let a = MediaCache.aspect(path) {
+            // Let go of to save memory but seen before: its place keeps the image's height while it loads again.
+            _aspect = State(initialValue: a)
         }
     }
     @State private var failed = false
@@ -2444,7 +2447,7 @@ struct MediaView: View {
     }
 
     private func loadVideo() async {
-        guard player == nil, let api = store.api, let asset = MediaCache.asset(path, api: api) else { return }
+        guard player == nil, let api = Store.live?.api, let asset = MediaCache.asset(path, api: api) else { return }
         if let track = try? await asset.loadTracks(withMediaType: .video).first, let size = try? await track.load(.naturalSize),
            let t = try? await track.load(.preferredTransform) {
             let s = size.applying(t)
@@ -2457,7 +2460,7 @@ struct MediaView: View {
     }
 
     private func loadImage() async {
-        guard image == nil, let api = store.api else { return }
+        guard image == nil, let api = Store.live?.api else { return }
         if let img = await MediaCache.image(path, api: api) {
             image = img
             if img.size.height > 0 { aspect = img.size.width / img.size.height }
