@@ -208,6 +208,8 @@ final class ChatModel: ObservableObject {
     /// failed Cancel shows it again.
     func hide(_ id: String) {
         etag = nil
+        // A load already under way carries the old ETag; its answer must not count (or bring the ETag back).
+        generation += 1
         withAnimation {
             events.removeAll { $0.id == id }
             derive()
@@ -220,6 +222,7 @@ final class ChatModel: ObservableObject {
     /// The chat's poll every 2.5 s: one loop, a load at a time (a load still under way skips its turn); a running loop
     /// is replaced, so there is never more than one (#1322).
     func startPoll() {
+        draftBox.live = true
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -237,6 +240,7 @@ final class ChatModel: ObservableObject {
         pollTask?.cancel()
         pollTask = nil
         links.handler = nil
+        draftBox.live = false
     }
 
     func load() async {

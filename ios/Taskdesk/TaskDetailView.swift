@@ -2360,8 +2360,11 @@ extension View {
 /// The text in a task's reply box, saved as it is typed (Drafts). Observed only by the reply box (DraftObserving).
 @MainActor final class DraftBox: ObservableObject {
     let taskId: String
+    /// Off once the chat left the screen: a send that fails later puts its text back with `Drafts.restore`, and an
+    /// old box must not then overwrite what the person typed in a newer copy of this chat.
+    var live = true
     @Published var text: String {
-        didSet { if text != oldValue { Drafts.set(taskId, text) } }
+        didSet { if live, text != oldValue { Drafts.set(taskId, text) } }
     }
     init(taskId: String) {
         self.taskId = taskId
