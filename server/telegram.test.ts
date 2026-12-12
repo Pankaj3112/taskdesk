@@ -11,6 +11,8 @@ import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-tg-'));
 fs.mkdirSync(path.join(dir, 'data', 'events'), { recursive: true });
 process.env.TASKDESK_DATA = path.join(dir, 'data');
+// Bot tokens are vault secrets (docs/secrets.md): a vault's token file goes here, never to the server's /srv path.
+process.env.TASKDESK_SECRETS_DIR = path.join(dir, 'secrets');
 process.env.HOME = dir;
 process.env.TASKDESK_MOBILE = '0';
 
