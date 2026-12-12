@@ -9,6 +9,11 @@ Code: `server/pwstore.ts` (vaults, sealing, levels, the manager for the website 
 `server/pwimport.ts` (the importers), `server/routes/passwords.ts` (API), `web/PasswordVaults.tsx` (Settings ›
 Passwords). Tests: `server/pwstore.test.ts`, `server/pwimport.test.ts`.
 
+Keys for programs and agents (API keys, tokens, OAuth clients, bot tokens) are items of kind `secret` in the same
+vaults, shown on Settings › Secrets: [secrets.md](secrets.md). They never reach website AutoFill or the phones' vault
+lists. Vaults also run on a computer now (the vault tokens in `<data>/secrets`, on a Mac in the Keychain service
+`taskdesk-vault`).
+
 ## Levels
 
 Every vault has a P-256 key pair. Each secret field of an item (username, password, one-time-code secret, notes, a

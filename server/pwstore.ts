@@ -41,10 +41,30 @@ import { suggestProtected, type SplitSuggestion } from './pwsplit.ts';
 export type Level = 'free' | 'approval' | 'never';
 export const LEVELS: Level[] = ['free', 'approval', 'never'];
 const RANK: Record<Level, number> = { free: 0, approval: 1, never: 2 };
-export type Kind = 'login' | 'card' | 'note' | 'passkey';
-export type Field = 'username' | 'password' | 'otp' | 'notes' | 'card' | 'passkey';
-const FIELDS: Field[] = ['username', 'password', 'otp', 'notes', 'card', 'passkey'];
-const KINDS: Kind[] = ['login', 'card', 'note', 'passkey'];
+/** `secret`: a key that programs and agents use (an API key, a token, an OAuth client secret), not typed into a
+ *  website: Settings › Secrets, `taskdesk secret`, server/secrets.ts. Its one sealed field is `value`. */
+export type Kind = 'login' | 'card' | 'note' | 'passkey' | 'secret';
+export type Field = 'username' | 'password' | 'otp' | 'notes' | 'card' | 'passkey' | 'value';
+const FIELDS: Field[] = ['username', 'password', 'otp', 'notes', 'card', 'passkey', 'value'];
+const KINDS: Kind[] = ['login', 'card', 'note', 'passkey', 'secret'];
+/** The fields a change keeps in the history. */
+const SECRET_FIELDS = ['username', 'password', 'otp', 'notes', 'card', 'passkey', 'value'] as const;
+/** A secret's name for scripts (`taskdesk secret get NAME`, an env name) and its Keychain-style service. */
+export const SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,199}$/;
+export const SECRET_SERVICE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+/** What the server keeps in the clear about a secret (never its value). */
+export type SecretMeta = {
+  /** The name scripts and agents use: `taskdesk secret get LINEAR_API_KEY`. */
+  name: string;
+  /** Keychain-style service of the kit (`taskdesk` for every key of the kit itself). */
+  service: string;
+  /** The last check (one cheap request to the service, kit/lib/secretcheck.mjs). */
+  check?: { ok: boolean | null; at: number; detail?: string };
+  /** The last read by an agent or a program: when, by whom (kit, a task), never the value. */
+  lastUse?: { at: number; by: string; task?: string; taskTitle?: string };
+  /** Moved in from an older store (server/secretmigrate.ts): which one. */
+  from?: string;
+};
 
 export type StoredItem = {
   id: string;
@@ -68,6 +88,8 @@ export type StoredItem = {
   agentSet?: true;
   /** Deleted into the archive (restorable); left out of every list and of the website logins. */
   archivedAt?: number;
+  /** A secret's name, service, check and last use (kind `secret`). */
+  secret?: SecretMeta;
 };
 /** A connected vault (1Password, Bitwarden, KeePassXC) copied in; `sync`: copied again every few hours. */
 export type SyncFrom = { vault: string; sync: boolean; at?: number; error?: string; count?: number };
@@ -264,7 +286,7 @@ function openField(person: string, v: StoredVault, priv: Buffer, it: StoredItem,
 
 // ---------- items ----------
 
-export type ItemInput = { /** the change is an agent's (login_change), set only by agentChange */ agent?: boolean; kind?: unknown; title?: unknown; urls?: unknown; folder?: unknown; username?: unknown; password?: unknown; otp?: unknown; notes?: unknown; card?: unknown; passkey?: unknown };
+export type ItemInput = { /** the change is an agent's (login_change), set only by agentChange */ agent?: boolean; kind?: unknown; title?: unknown; urls?: unknown; folder?: unknown; username?: unknown; password?: unknown; otp?: unknown; notes?: unknown; card?: unknown; passkey?: unknown; value?: unknown; secret?: unknown };
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
 /** An Android app's login (`androidapp://<package>`, how Bitwarden, 1Password, Google and the phone app store them):
  *  kept in `urls` so the phone fills that app, never a host (agents and login_fill match hosts only). */
@@ -315,6 +337,18 @@ export function cleanPasskey(v: unknown): Passkey {
   return { v: 1, rpId, credentialId: b('credentialId', 16, 1366), userHandle: b('userHandle', 1, 86), userName, ...(display ? { userDisplayName: display } : {}), key, alg: -7, createdAt: typeof o.createdAt === 'number' ? o.createdAt : Date.now() };
 }
 
+/** A secret's metadata as given (name, service; a check or a use only from Taskdesk itself), merged into what it had. */
+function cleanSecretMeta(v: unknown, had?: SecretMeta): SecretMeta {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  const name = typeof o.name === 'string' ? o.name.trim() : had?.name;
+  const service = typeof o.service === 'string' && o.service.trim() ? o.service.trim() : (had?.service ?? 'taskdesk');
+  if (!name || !SECRET_NAME.test(name)) throw new Error('A secret\'s name has letters, digits and . _ @ - only (like LINEAR_API_KEY).');
+  if (!SECRET_SERVICE.test(service)) throw new Error('Not a service name.');
+  const out: SecretMeta = { ...had, name, service };
+  if (typeof o.from === 'string') out.from = o.from.slice(0, 60);
+  return out;
+}
+
 /** Adds an item, or changes the given parts of one (`id`). A secret field set to "" is removed; one left out stays. */
 export function putItem(person: string, slug: unknown, input: ItemInput & { id?: unknown }, source?: string, now = Date.now()): StoredItem {
   const v = mustRead(person, slug);
@@ -351,11 +385,11 @@ function applyItem(person: string, v: StoredVault, input: ItemInput & { id?: unk
   const title = str(input.title, 120)?.trim();
   if (title) it.title = title;
   // The old values go into the history before a secret changes.
-  if (had && Object.keys(had.fields).length && (['username', 'password', 'otp', 'notes', 'card', 'passkey'] as const).some((f) => input[f] !== undefined && input[f] !== null)) {
+  if (had && Object.keys(had.fields).length && SECRET_FIELDS.some((f) => input[f] !== undefined && input[f] !== null)) {
     const all = [{ at: now, fields: { ...had.fields }, ...(had.agentSet ? { agent: true as const } : {}) }, ...(it.history ?? [])];
     it.history = trimHistory(all);
   }
-  const secret = (['username', 'password', 'otp', 'notes', 'card', 'passkey'] as const).some((f) => input[f] !== undefined && input[f] !== null);
+  const secret = SECRET_FIELDS.some((f) => input[f] !== undefined && input[f] !== null);
   if (secret) {
     if (input.agent === true) it.agentSet = true;
     else delete it.agentSet;
@@ -381,6 +415,14 @@ function applyItem(person: string, v: StoredVault, input: ItemInput & { id?: unk
       delete it.exp;
     }
   }
+  if (input.value !== undefined && input.value !== null) {
+    if (typeof input.value !== 'string') throw new Error('value must be text.');
+    if (input.value.length > 64 * 1024 || input.value.includes('\0')) throw new Error('That is not a key.');
+    if (input.value === '') delete it.fields.value;
+    else it.fields.value = sealField(person, v, it.id, 'value', input.value);
+  }
+  if (input.secret !== undefined && input.secret !== null) it.secret = cleanSecretMeta(input.secret, it.secret);
+  if (it.kind === 'secret' && !it.secret) throw new Error('A secret needs a name (like LINEAR_API_KEY).');
   if (input.passkey !== undefined && input.passkey !== null) {
     if (input.passkey === '') delete it.fields.passkey;
     else {
@@ -392,6 +434,7 @@ function applyItem(person: string, v: StoredVault, input: ItemInput & { id?: unk
       }
     }
   }
+  if (!it.title && it.secret) it.title = it.secret.name;
   if (!it.title) it.title = it.hosts[0] ?? (typeof input.username === 'string' && input.username.trim() ? input.username.trim().slice(0, 120) : 'Untitled');
   if (source) it.source = source;
   it.updatedAt = now;
@@ -443,7 +486,9 @@ export function phoneVaultsOf(person: string) {
     publicKey: v.publicKey,
     keep: v.keep ?? null,
     from: v.from ?? null,
-    items: v.items.map((i) => ({ id: i.id, kind: i.kind, title: i.title, urls: i.urls, hosts: i.hosts, folder: i.folder ?? null, last4: i.last4 ?? null, exp: i.exp ?? null, updatedAt: i.updatedAt, archived: !!i.archivedAt, versions: i.history?.length ?? 0, fields: i.fields })),
+    // Secrets (kind `secret`) stay off the phones for now: their apps list and edit website items only, and a phone
+    // that does not know the kind must never turn one into a login. Settings › Secrets on the web has them.
+    items: v.items.filter((i) => i.kind !== 'secret').map((i) => ({ id: i.id, kind: i.kind, title: i.title, urls: i.urls, hosts: i.hosts, folder: i.folder ?? null, last4: i.last4 ?? null, exp: i.exp ?? null, updatedAt: i.updatedAt, archived: !!i.archivedAt, versions: i.history?.length ?? 0, fields: i.fields })),
   }));
 }
 
@@ -475,7 +520,7 @@ export function itemView(it: StoredItem, user?: string) {
 }
 
 /** An item's secrets: only for the person themself, only with the vault's token (a free vault, or one handed over). */
-export function revealItem(person: string, slug: unknown, id: unknown, token?: string): { username?: string; password?: string; otp?: string; notes?: string; card?: Card; passkey?: Passkey } {
+export function revealItem(person: string, slug: unknown, id: unknown, token?: string): { username?: string; password?: string; otp?: string; notes?: string; card?: Card; passkey?: Passkey; value?: string } {
   const v = mustRead(person, slug);
   const priv = privOf(person, v, token);
   const it = v.items.find((i) => i.id === id);
@@ -514,7 +559,7 @@ export function moveItem(person: string, from: unknown, id: unknown, to: unknown
   const it = src.items.find((i) => i.id === id);
   if (!it) throw new Error('No such item.');
   const s = revealItem(person, src.slug, it.id);
-  const made = putItem(person, dst.slug, { kind: it.kind, title: it.title, urls: it.urls, folder: it.folder ?? '', ...s, card: s.card ?? undefined, passkey: s.passkey ?? undefined });
+  const made = putItem(person, dst.slug, { kind: it.kind, title: it.title, urls: it.urls, folder: it.folder ?? '', ...s, card: s.card ?? undefined, passkey: s.passkey ?? undefined, ...(it.secret ? { secret: it.secret } : {}) });
   if (!copy) deleteItem(person, src.slug, it.id);
   return made;
 }
@@ -781,6 +826,7 @@ export function overviewOf(person: string) {
     cards: live(v).filter((i) => i.kind === 'card').length,
     notes: live(v).filter((i) => i.kind === 'note').length,
     passkeys: live(v).filter((i) => i.kind === 'passkey').length,
+    secrets: live(v).filter((i) => i.kind === 'secret').length,
     archived: v.items.length - live(v).length,
     onPhone: !!v.keep,
     onComputer: !!keepMacOf(person, v),
@@ -796,7 +842,8 @@ export function itemsOf(person: string, slug: unknown) {
     const t = readVaultToken(person, v.slug);
     priv = t ? keyOfToken(t).priv : null;
   }
-  return v.items.map((i) => itemView(i, priv ? (openField(person, v, priv, i, 'username') ?? '') : undefined)).sort((a, b) => a.title.localeCompare(b.title));
+  // Secrets have a page of their own (Settings › Secrets, server/secrets.ts).
+  return v.items.filter((i) => i.kind !== 'secret').map((i) => itemView(i, priv ? (openField(person, v, priv, i, 'username') ?? '') : undefined)).sort((a, b) => a.title.localeCompare(b.title));
 }
 
 // ---------- import ----------
@@ -948,6 +995,9 @@ export const taskdeskManager: Manager = {
   async listCards(token) {
     return cardsOf(keyOfToken(token).vault);
   },
+  async getSecrets(token, ids) {
+    return secretValuesWithToken(token, ids);
+  },
   async getCard(token, _scope, id) {
     const { person, vault, priv, it } = itemOf(token, id);
     if (!it || it.kind !== 'card' || !it.last4) return { meta: null, secrets: null };
@@ -966,6 +1016,50 @@ export function _setRoot(dir: string | null) {
 export const _tokenOf = tokenOf;
 export const _keyOfToken = keyOfToken;
 export { isSealed };
+
+// ---------- secrets (server/secrets.ts is the one place that uses these) ----------
+
+/** Every live secret of the person, with its vault (no values). */
+export function secretItemsOf(person: string): { vault: StoredVault; item: StoredItem }[] {
+  return storedVaults(person).flatMap((vault) => live(vault).filter((i) => i.kind === 'secret' && i.secret).map((item) => ({ vault, item })));
+}
+/** An archived secret by name (a deleted one stays deleted: the kit's old copy must not come back through it). */
+export function archivedSecretOf(person: string, service: string, name: string): boolean {
+  return storedVaults(person).some((v) => v.items.some((i) => i.kind === 'secret' && i.archivedAt && i.secret?.name === name && i.secret.service === service));
+}
+/** `service/name` of every archived secret that has no live one of the same name. */
+export function archivedSecretKeys(person: string): string[] {
+  const live = new Set(secretItemsOf(person).map(({ item }) => `${item.secret!.service}/${item.secret!.name}`));
+  const out = new Set<string>();
+  for (const v of storedVaults(person)) for (const i of v.items) if (i.kind === 'secret' && i.archivedAt && i.secret && !live.has(`${i.secret.service}/${i.secret.name}`)) out.add(`${i.secret.service}/${i.secret.name}`);
+  return [...out];
+}
+/** A secret's value: with the vault's token given (an approval), else a free vault's own. */
+export function openSecretValue(person: string, slug: string, id: string, token?: string): string | null {
+  const v = mustRead(person, slug);
+  const it = v.items.find((i) => i.id === id && i.kind === 'secret');
+  if (!it) throw new Error('No such secret.');
+  return openField(person, v, privOf(person, v, token), it, 'value') ?? null;
+}
+/** The values of these secrets with a vault token an approval handed over (sitelogins.ts approveLogin). */
+export function secretValuesWithToken(token: string, ids: string[]): Map<string, { name: string; value: string }> {
+  const { person, vault, priv } = keyOfToken(token);
+  const out = new Map<string, { name: string; value: string }>();
+  for (const it of live(vault)) {
+    if (it.kind !== 'secret' || !it.secret || !ids.includes(it.id)) continue;
+    const value = openField(person, vault, priv, it, 'value');
+    if (value) out.set(it.id, { name: it.secret.name, value });
+  }
+  return out;
+}
+/** Notes a use or a check of a secret (metadata only). */
+export function noteSecret(person: string, slug: string, id: string, patch: { lastUse?: SecretMeta['lastUse']; check?: SecretMeta['check'] }) {
+  const v = read(person, slug);
+  const it = v?.items.find((i) => i.id === id && i.kind === 'secret' && i.secret);
+  if (!v || !it) return;
+  it.secret = { ...it.secret!, ...patch };
+  write(person, v);
+}
 
 // ---------- agents (login_change on a Taskdesk vault) ----------
 
@@ -989,6 +1083,7 @@ export function agentChange(person: string, a: { op?: string; vault?: string; it
   }
   const it = v.items.find((i) => i.id === a.item_id && !i.archivedAt);
   if (!it) throw new Error('No such item in that vault (item_id from login_list).');
+  if (it.kind === 'secret') throw new Error(`"${it.title}" is a secret: use \`taskdesk secret set|rm ${it.secret?.name ?? ''}\`, or the person changes it in Settings › Secrets.`);
   if (it.kind !== 'login' && a.op !== 'delete') throw new Error(`"${it.title}" is a ${it.kind}, not a login: only the person changes it (Settings › Passwords).`);
   if (a.op === 'edit') {
     // Where a login is filled and what it is called stay the person's: an agent that moves "Bank" to another site

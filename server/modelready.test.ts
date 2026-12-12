@@ -209,13 +209,21 @@ test('adding and editing a custom endpoint: a key name from the host on the inte
   assert.deepEqual(r.file, [null, null, null, null]);
 });
 
-test('Linux desktop reads a provider key through the kit file store', { skip: process.platform !== 'linux' }, () => {
-  const result = run({ TASKDESK_MODE: 'mac' }, [OR], `
-    const { execSync } = await import('node:child_process');
+test('Linux desktop reads a provider key through the kit, from the vaults (never the key in the command)', { skip: process.platform !== 'linux' }, () => {
+  const result = run({ TASKDESK_MODE: 'mac', TASKDESK_KIT_SECRETS: 'file' }, [OR], `
+    const { exec } = await import('node:child_process');
+    const http = await import('node:http');
     const p = await import('./providers.ts');
+    const kl = await import('./kitlink.ts');
+    const mig = await import('./secretmigrate.ts');
+    // The service's kit API on loopback, and the kit's link to it (secretmigrate.ts at the start).
+    const server = http.createServer((req, res) => void kl.handleKitApi(req, res, new URL(req.url, 'http://x')));
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    mig.ensureLocalLink(server.address().port);
     p.setLocalKey('OPENROUTER_API_KEY', 'provider-test-value');
     const helper = p.claudeSettings(p.getProvider('openrouter')).apiKeyHelper;
-    const value = execSync(helper, { encoding: 'utf8' }).trim();
+    const value = await new Promise((ok, no) => exec(helper, { encoding: 'utf8' }, (e, out) => (e ? no(e) : ok(out.trim()))));
+    server.close();
     console.log(JSON.stringify({ matches: value === 'provider-test-value', keyInCommand: helper.includes(value) }));
   `);
   assert.deepEqual(result, { matches: true, keyInCommand: false });

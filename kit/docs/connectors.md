@@ -32,7 +32,7 @@ When you add a remote server, taskdesk reads its public OAuth metadata and tells
 - **browser login:** run `/mcp` in Claude Code, pick the server, Authenticate. The login is stored on this Mac, not in the claude.ai account.
 - **needs an OAuth app of your own:** the service doesn't let apps register themselves (Slack, HubSpot, GitHub, DocuSign). Use the recipe if there is one, or see [Own OAuth app](#own-oauth-app) (or [Client metadata document](#client-metadata-document) when the service takes one).
   GitHub is one login for everything: `taskdesk github login` signs in through Taskdesk's GitHub App, limited to the repositories you pick, for git, `gh` and the connector alike. The login adds the connector `github` (GitHub's own MCP server, `Authorization: Bearer ${GITHUB_APP_TOKEN}`): `GITHUB_APP_TOKEN` is not a stored key but the app's current token, read from `github-app.json` at every call and renewed by Taskdesk every 30 minutes. One per person, across all your organizations: it removes any other connector to GitHub's MCP server and the keys only those used (a personal access token reaches every repository). Your own GitHub App instead of Taskdesk's: `taskdesk github app set --slug <slug> --client-id <Iv23…>` (or Settings › GitHub; changing it signs you out, then sign in again), [docs/github-app.md](../../docs/github-app.md).
-- **key:** `add` asks for it with hidden input and stores it in the Keychain.
+- **key:** `add` asks for it with hidden input and stores it in your vaults (Settings › Secrets, [docs/secrets.md](../../docs/secrets.md)); without Taskdesk running, in the kit's own store (the Keychain on a Mac).
 
 Local packages from the registry declare the keys they need; `add` asks for exactly those.
 

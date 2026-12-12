@@ -124,7 +124,7 @@ export type LoginGrant = {
   endedBy?: 'phone' | 'mac' | 'time' | 'restart' | 'error' | 'used' | 'task' | 'replaced';
   /** A card request (cardfill.ts): always on request, one fill, then over. A change (itemlogins.ts): one change of
    *  an item, run on the Mac after the approval. */
-  kind?: 'card' | 'change';
+  kind?: 'card' | 'change' | 'secret';
   change?: ItemChange;
   /** The change for the person: old → new, no secrets. */
   lines?: string[];
@@ -300,7 +300,7 @@ function save() {
   if (s.grants.length > 200) {
     const open = (g: LoginGrant) => g.state === 'pending' || g.state === 'approving' || g.state === 'active';
     const drop = s.grants.slice(0, s.grants.length - 200).filter((g) => !open(g));
-    for (const g of drop) secrets.delete(g.id);
+    for (const g of drop) (secrets.delete(g.id), keyValues.delete(g.id));
     s.grants = s.grants.filter((g) => !drop.includes(g));
   }
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -682,6 +682,8 @@ function stillRemoved(c: PersonCfg, slug: string, addedAt: unknown): boolean {
 
 /** The secrets of an approved card, per grant: memory only, until its one fill. */
 const cardSecrets = new Map<string, { meta: CardMeta; s: CardSecrets }>();
+/** The values of approved keys (kind `secret`), per grant: memory only, until the approval ends. */
+const keyValues = new Map<string, Map<string, { name: string; value: string }>>();
 /** The secrets of approved items, per grant: memory only. */
 const secrets = new Map<string, Map<string, { meta: ItemMeta; vault: string; s: ItemSecrets }>>();
 const waiters = new Map<string, Set<() => void>>();
@@ -720,6 +722,7 @@ function finish(g: LoginGrant, state: LoginGrant['state'], by?: LoginGrant['ende
   dropChangeSecrets(g);
   secrets.delete(g.id);
   cardSecrets.delete(g.id);
+  keyValues.delete(g.id);
   wake(g.id);
   tell(g, 'decided');
 }
@@ -829,6 +832,55 @@ export function requestLogin(input: { person: string; taskId: string; taskTitle:
   save();
   tell(g, 'requested');
   return { grant: g, joined: false };
+}
+
+// ---------- keys (Settings › Secrets, server/secrets.ts) ----------
+
+/** The label a key's request shows where a login shows its site (phones, the computer's dialog). */
+export const keySite = (name: string) => `${name} (key)`;
+
+/** Asks for a key of an "Asks you" vault for one task (`taskdesk secret get` in that task): the same approval as a
+ *  login (Face ID / Touch ID opens the vault's release copy), bundled with the task's open request for the same key. */
+export function requestSecret(input: { person: string; taskId: string; taskTitle: string; reason: string; item: { vault: string; id: string; name: string } }, now = Date.now()): LoginGrant {
+  sweep(now);
+  const reason = input.reason.trim().slice(0, 300) || `uses ${input.item.name}`;
+  const site = keySite(input.item.name);
+  const open = load().grants.find((g) => g.kind === 'secret' && g.person === input.person && g.taskId === input.taskId && (g.state === 'pending' || g.state === 'approving') && g.sites.includes(site));
+  if (open) return open;
+  const recent = load().grants.filter((g) => g.taskId === input.taskId && now - g.createdAt < 10 * 60_000).length;
+  if (recent >= MAX_REQUESTS_10MIN) throw new Error(`This task asked ${recent} times in 10 minutes. Wait for the answers on the phone or computer.`);
+  capOpen(input.taskId);
+  const g: LoginGrant = {
+    id: gid(),
+    person: input.person,
+    taskId: input.taskId,
+    taskTitle: input.taskTitle.slice(0, 90),
+    reason,
+    sites: [site],
+    items: [{ vault: input.item.vault, id: input.item.id, title: input.item.name, host: '' }],
+    vaults: [input.item.vault],
+    minutes: minutesOf(input.person),
+    createdAt: now,
+    state: 'pending',
+    rev: 1,
+    fills: [],
+    kind: 'secret',
+  };
+  load().grants.push(g);
+  save();
+  tell(g, 'requested');
+  return g;
+}
+
+/** The task's approved value of this key (vault/item), while its approval lasts. */
+export function activeSecretValue(taskId: string, vault: string, id: string): string | null {
+  sweep();
+  for (const g of load().grants) {
+    if (g.kind !== 'secret' || g.taskId !== taskId || g.state !== 'active' || (g.until ?? 0) <= Date.now() || !g.vaults.includes(vault)) continue;
+    const v = keyValues.get(g.id)?.get(id);
+    if (v) return v.value;
+  }
+  return null;
 }
 
 /** How long an approved card waits for its one fill. */
@@ -1085,6 +1137,7 @@ export async function approveLogin(person: string, grantId: string, tokens: unkn
   const given = (tokens && typeof tokens === 'object' ? tokens : {}) as Record<string, unknown>;
   const got = new Map<string, { meta: ItemMeta; vault: string; s: ItemSecrets }>();
   let cardGot: { meta: CardMeta; s: CardSecrets } | null = null;
+  const keyGot = new Map<string, Map<string, { name: string; value: string }>>();
   const errors: string[] = [];
   const gave = (items && typeof items === 'object' ? items : {}) as Record<string, unknown>;
   for (const slug of g.vaults) {
@@ -1132,6 +1185,18 @@ export async function approveLogin(person: string, grantId: string, tokens: unkn
       errors.push(`${v.name}: not the token of its setup`);
       continue;
     }
+    if (g.kind === 'secret') {
+      try {
+        const m = await managerFor(v.manager, run);
+        const ids = g.items.filter((i) => i.vault === slug && i.id).map((i) => i.id!);
+        const vals = m.getSecrets ? await m.getSecrets(token, ids) : new Map();
+        if (!vals.size) errors.push(`${v.name}: the key is not in the vault`);
+        else keyGot.set(slug, vals);
+      } catch (e) {
+        errors.push(`${v.name}: ${(e as Error).message}`);
+      }
+      continue;
+    }
     if (g.kind === 'card') {
       try {
         const c = g.card!;
@@ -1173,10 +1238,27 @@ export async function approveLogin(person: string, grantId: string, tokens: unkn
   // Denied or ended on the phone while it fetched: nothing stays.
   if (g.state !== 'approving') {
     got.clear();
+    keyGot.clear();
     cardGot = null;
     return g;
   }
   g.decidedAt = now;
+  if (g.kind === 'secret') {
+    const all = new Map([...keyGot.values()].flatMap((m) => [...m]));
+    if (!all.size) {
+      g.error = errors.join('; ').slice(0, 300) || 'The key could not be read.';
+      finish(g, 'ended', 'error');
+      save();
+      return g;
+    }
+    g.state = 'active';
+    g.until = now + g.minutes * 60_000;
+    keyValues.set(g.id, all);
+    save();
+    wake(g.id);
+    tell(g, 'decided');
+    return g;
+  }
   if (g.kind === 'card') {
     if (!cardGot) {
       g.error = errors.join('; ').slice(0, 300) || 'The card could not be read.';
@@ -1311,6 +1393,7 @@ export function retryLogin(person: string, grantId: string, now = Date.now()): L
     retryOf: g.id,
     fills: [],
     ...(g.kind === 'card' && g.card ? { kind: 'card' as const, card: { ...g.card }, submit: g.submit === true, ...(g.amount ? { amount: g.amount } : {}) } : {}),
+    ...(g.kind === 'secret' ? { kind: 'secret' as const } : {}),
   };
   load().grants.push(copy);
   save();

@@ -8,8 +8,7 @@ import { isAdmin } from '../authz.ts';
 import { isMultiplayer } from '../people.ts';
 import { caps } from '../mode.ts';
 import { getSettings } from '../settings.ts';
-import { setLocalKey } from '../providers.ts';
-import { deleteProviderKey, writeProviderKey } from '../tokenstore.ts';
+import { setLocalKey, storeKeyFor } from '../providers.ts';
 import { cleanup, dictationStatus, speechRoute, transcribe } from '../dictate.ts';
 import { SPEECH_MODELS, fitsMachine, recommend, speechModel } from '../speech/catalog.ts';
 import { CLOUD_LABELS, DEFAULT_MODELS, KEY_NAMES, checkCloudKey, cloudKey, openRouterSpeechModels } from '../speech/cloud.ts';
@@ -144,8 +143,7 @@ export function register(router: Router) {
       try {
         if (isMultiplayer()) {
           if (!person) return json(res, 403, { error: 'Sign in first.' });
-          if (value) writeProviderKey(person, KEY_NAMES[provider], value);
-          else deleteProviderKey(person, KEY_NAMES[provider]);
+          storeKeyFor(person, KEY_NAMES[provider], value);
         } else setLocalKey(KEY_NAMES[provider], value);
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });

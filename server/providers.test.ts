@@ -129,29 +129,23 @@ test('custom endpoints at read time: a key name unless nearby or "No key", /v1 t
   assert.equal(needsKey(openrouter), true);
 });
 
-test('keyHelperCommand: the key store each platform has, quoted for the shell Claude Code runs it in', async () => {
+test('keyHelperCommand: the kit reads the key from the vaults on every platform, quoted for the shell Claude Code runs it in', async () => {
   const { keyHelperCommand } = await import('./providers.ts');
-  const base = { key: 'OPENROUTER_API_KEY', pid: 4242 };
-  // Server (no Keychain capability): the service's own environment.
+  const base = { key: 'OPENROUTER_API_KEY' };
+  // Mac and Linux: sh quoting (a path with a quote stays one word).
   assert.equal(
-    keyHelperCommand({ ...base, platform: 'linux', keychain: false, node: '/usr/bin/node', kit: '/opt/kit/bin/taskdesk' }),
-    "tr '\\0' '\\n' < /proc/4242/environ | sed -n 's/^TASKDESK_SECRET_OPENROUTER_API_KEY=//p'",
+    keyHelperCommand({ ...base, platform: 'darwin', node: '/opt/homebrew/bin/node', kit: '/Users/a/.taskdesk/app/kit/bin/taskdesk' }),
+    "'/opt/homebrew/bin/node' '/Users/a/.taskdesk/app/kit/bin/taskdesk' secret get OPENROUTER_API_KEY",
   );
-  // Mac: the Keychain.
   assert.equal(
-    keyHelperCommand({ ...base, platform: 'darwin', keychain: true, node: '/opt/homebrew/bin/node', kit: '/Users/a/.taskdesk/app/kit/bin/taskdesk' }),
-    '/usr/bin/security find-generic-password -s taskdesk -a OPENROUTER_API_KEY -w',
-  );
-  // Linux computer: the kit's key store, sh quoting (a path with a quote stays one word).
-  assert.equal(
-    keyHelperCommand({ ...base, platform: 'linux', keychain: true, node: '/usr/bin/node', kit: "/home/o'brien/.taskdesk/app/kit/bin/taskdesk" }),
+    keyHelperCommand({ ...base, platform: 'linux', node: '/usr/bin/node', kit: "/home/o'brien/.taskdesk/app/kit/bin/taskdesk" }),
     "'/usr/bin/node' '/home/o'\\''brien/.taskdesk/app/kit/bin/taskdesk' secret get OPENROUTER_API_KEY",
   );
-  // Windows: the kit's key store, cmd.exe quoting (single quotes mean nothing there; paths often hold spaces).
-  const win = keyHelperCommand({ ...base, platform: 'win32', keychain: true, node: 'C:\\Program Files\\nodejs\\node.exe', kit: 'C:\\Users\\Ann Lee\\.taskdesk\\app\\kit\\bin\\taskdesk' });
+  // Windows: cmd.exe quoting (single quotes mean nothing there; paths often hold spaces).
+  const win = keyHelperCommand({ ...base, platform: 'win32', node: 'C:\\Program Files\\nodejs\\node.exe', kit: 'C:\\Users\\Ann Lee\\.taskdesk\\app\\kit\\bin\\taskdesk' });
   assert.equal(win, '"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Ann Lee\\.taskdesk\\app\\kit\\bin\\taskdesk" secret get OPENROUTER_API_KEY');
   assert.doesNotMatch(win, /'/);
-  assert.throws(() => keyHelperCommand({ ...base, key: 'bad; rm -rf /', platform: 'linux', keychain: true, node: 'n', kit: 'k' }));
+  assert.throws(() => keyHelperCommand({ ...base, key: 'bad; rm -rf /', platform: 'linux', node: 'n', kit: 'k' }));
 });
 
 test('accountOf: every Codex or Antigravity provider but the first is an account of its own', () => {

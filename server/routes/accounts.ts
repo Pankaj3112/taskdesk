@@ -47,8 +47,7 @@ import { providerLimit } from '../../web/vendors.ts';
 import { mayUse } from '../serveraccounts.ts';
 import { providerShares } from '../providersharing.ts';
 import { getPerson, isMultiplayer, listPeople } from '../people.ts';
-import { deleteProviderKey, writeProviderKey } from '../tokenstore.ts';
-import { dropModels, setLocalKey } from '../providers.ts';
+import { dropModels, setLocalKey, storeKeyFor } from '../providers.ts';
 import { openTerminal } from '../terminal.ts';
 import { autoStart, invalidateClaudeLogin, subscriptionsFor } from '../modelready.ts';
 import { asPerson, getSettings, saveSettings } from '../settings.ts';
@@ -182,7 +181,7 @@ export async function finishOpenRouter(person: string | null, flow: { provider: 
     const key = await exchangeOpenRouterCode(code, flow.verifier);
     if (mp() && person) {
       forgetGrantsForKey(provider.key, person);
-      writeProviderKey(person, provider.key, key);
+      storeKeyFor(person, provider.key, key);
     } else setLocalKey(provider.key, key);
     return [200, 'OpenRouter is connected. You can close this tab and return to Taskdesk.'];
   } catch {
@@ -416,8 +415,7 @@ export function register(router: Router) {
         try {
           // A replacement may belong to a different account. Its access must be granted again.
           forgetGrantsForKey(p.key, ctx.person);
-          if (value.trim()) writeProviderKey(ctx.person, p.key, value);
-          else deleteProviderKey(ctx.person, p.key);
+          storeKeyFor(ctx.person, p.key, value);
           if (p.kind === 'acp' && p.agent) forgetProbe(p.agent);
           if (p.kind === 'antigravity' || p.kind === 'codex') refreshSignInModels(p, ctx.person);
         } catch (e) {

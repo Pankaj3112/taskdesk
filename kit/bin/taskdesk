@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // taskdesk: Claude Code without anything tied to one Claude account. See README.md.
 import fs from 'node:fs'
+import crypto from 'node:crypto'
 import path from 'node:path'
 import { directory, search } from '../lib/catalog.mjs'
 import { protectConnector } from '../lib/protected.mjs'
 import { addConnector, annotate, renameConnector, applyAll, blockers, describe, loadConnectors, printHeaders, removeConnector, runServer, secretsOf } from '../lib/connectors.mjs'
-import { DEFAULT_SERVICE, checkItem, deleteItem, deleteSecret, getItem, listItems, listSecrets, ownSecret, promptSecret, secretBackend, setItem, setSecret, setSecrets } from '../lib/secrets.mjs'
+import { DEFAULT_SERVICE, checkItem, deleteItem, deleteSecret, getItem, listItems, listSecrets, localValues, ownSecret, promptSecret, readValueOrThrow, secretBackend, setItem, setLink, setSecret, setSecrets, vaultLink } from '../lib/secrets.mjs'
+import { LINK_NAME, callLink } from '../lib/vaultlink.mjs'
 import { builtinSecret } from '../lib/googleclient.mjs'
 import { checkSecret, hasCheck } from '../lib/secretcheck.mjs'
 import { COMPUTER_PARTS, computerBundle, exportTo, importBundle, importFromComputer, useLocal, useServer } from '../lib/export.mjs'
@@ -89,7 +91,8 @@ Connectors
                              JSON (redirect: https, or http on localhost), --finish takes the address the browser
                              ended on and saves the login
 
-Keys (macOS Keychain, service "taskdesk"; on Linux ~/.config/taskdesk/secrets.json, mode 600)
+Keys: in your Taskdesk vaults (Settings › Secrets) once Taskdesk linked this kit; before that, and as the kit's own
+store, the macOS Keychain (service "taskdesk") or ~/.config/taskdesk/secrets.json (mode 600) elsewhere
   secret set <NAME>          store a key (hidden input;
                              --stdin reads it from a pipe)
   secret list [--json|--all] names of stored keys (never values); --all: every service; --json: every service,
@@ -98,6 +101,10 @@ Keys (macOS Keychain, service "taskdesk"; on Linux ~/.config/taskdesk/secrets.js
   secret check <NAME>        one cheap request to the service: does the key still work? (secret-checks.json, prefixes)
   secret import <file>       store a Google OAuth client file (client_secret_….json)
   secret rm <NAME>           delete a key
+  secret where               where keys are kept now
+  secret link [--stdin|--hash]  the link to Taskdesk's vaults (Taskdesk sets it; --hash prints only the key's hash)
+  secret migrate [--json]    move this computer's own keys into the vaults (Taskdesk runs it; again changes nothing)
+  A read of a key that asks you waits for your approval in that task; exit 3 when it is not given (yet) or never is.
 
 GitHub (Taskdesk's GitHub App: only the repositories you pick, lib/github.mjs)
   github login [--wait]      sign in with a one-time code (enough for bug reports), hand the token to gh and git;
@@ -418,14 +425,22 @@ async function main() {
     case 'secret': {
       const [sub, name] = positional()
       const service = opt('--service') ?? DEFAULT_SERVICE
-      if (sub === 'list' && flag('--json')) return console.log(JSON.stringify({ backend: secretBackend(), names: listSecrets(), items: listItems().map(i => ({ ...i, checkable: hasCheck(i.service, i.name) })) }))
+      if (sub === 'list' && flag('--json')) return console.log(JSON.stringify({ backend: secretBackend(), names: listSecrets(), items: listItems().map(i => ({ ...i, checkable: typeof i.checkable === 'boolean' ? i.checkable : i.level ? false : hasCheck(i.service, i.name) })) }))
       if (sub === 'list' && flag('--all')) return console.log(listItems().map(i => (i.service === DEFAULT_SERVICE ? i.name : `${i.service}/${i.name}`)).join('\n') || '(none)')
       if (sub === 'list') return console.log(listSecrets().join('\n') || '(none)')
       if (sub === 'get') {
         // For scripts and agents: value=$(taskdesk secret get NAME [--service s]). Only to stdout, never to a terminal
         // by accident: on a terminal it needs --show.
         if (!name) throw new Error('taskdesk secret get <NAME> [--service s]')
-        const v = getItem(service, name)
+        checkItem(service, name)
+        let v
+        try {
+          v = readValueOrThrow(service, name)
+        } catch (e) {
+          // The vaults refused: the key asks the person first (run again once approved), or never goes to agents.
+          console.error(e.message)
+          return process.exit(3)
+        }
         if (v === null) {
           console.error(`No key ${service === DEFAULT_SERVICE ? name : `${service}/${name}`}`)
           return process.exit(1)
@@ -437,6 +452,8 @@ async function main() {
       if (sub === 'check') {
         if (!name) throw new Error('taskdesk secret check <NAME> [--service s] [--json]')
         const r = await checkSecret(service, name)
+        // The vaults keep the result too (Settings › Secrets shows it).
+        if (vaultLink()) callLink(vaultLink(), '/kitapi/secret/checked', { body: { name, service, ok: r.ok, detail: r.detail } })
         if (flag('--json')) return console.log(JSON.stringify(r))
         return console.log(`${r.ok === true ? 'ok' : r.ok === false ? 'FAILED' : '?'}  ${r.detail}`)
       }
@@ -449,7 +466,38 @@ async function main() {
         setItem(service, name, value)
         return console.log(`Stored ${service}/${name}.`)
       }
-      if (sub === 'where') return console.log(secretBackend() === 'keychain' ? 'macOS Keychain, service "taskdesk"' : path.join(CONFIG_DIR, 'secrets.json'))
+      if (sub === 'where') return console.log(vaultLink() ? `Taskdesk's vaults (Settings › Secrets), through ${vaultLink().url}` : secretBackend() === 'keychain' ? 'macOS Keychain, service "taskdesk"' : path.join(CONFIG_DIR, 'secrets.json'))
+      if (sub === 'link') {
+        // Taskdesk hands the kit its link (server/kitlink.ts): the address and the person's key, on stdin.
+        if (flag('--stdin')) {
+          setLink(fs.readFileSync(0, 'utf8').trim())
+          return console.log('Linked to Taskdesk.')
+        }
+        // Only the key's hash (Taskdesk checks whether the kit still has the key it gave), never the key.
+        if (flag('--hash')) {
+          const l = vaultLink()
+          return console.log(l ? crypto.createHash('sha256').update(l.key, 'utf8').digest('hex') : '')
+        }
+        const l = vaultLink()
+        if (!l) return console.log('Not linked: keys stay in this computer\'s own store.')
+        const r = callLink(l, '/kitapi/ping', {})
+        return console.log(r.status === 200 ? `Linked to Taskdesk at ${l.url}: keys are in your vaults (Settings › Secrets).` : `Linked to ${l.url}, but it ${r.status === 0 ? 'does not answer' : `answered ${r.status}`}: keys are read from this computer's old copies until it does.`)
+      }
+      if (sub === 'migrate') {
+        // The one-time move of this store's keys into the vaults (server/secretmigrate.ts starts it; running it again
+        // changes nothing). The copies here stay, read only, until Taskdesk removes the old stores.
+        const l = vaultLink()
+        if (!l) throw new Error('Not linked to Taskdesk yet (it links this kit when it starts).')
+        const items = localValues()
+        const r = items.length ? callLink(l, '/kitapi/secret/import', { body: { items, from: secretBackend() === 'keychain' ? 'keychain' : 'kit' }, timeoutMs: 60_000 }) : { status: 200, body: { results: [] } }
+        if (r.status !== 200) throw new Error(r.body?.error ?? (r.status === 0 ? 'Taskdesk does not answer.' : `Taskdesk answered ${r.status}.`))
+        const results = r.body?.results ?? []
+        if (flag('--json')) return console.log(JSON.stringify({ results: results.map(({ service, name, status, error }) => ({ service, name, status, ...(error ? { error } : {}) })) }))
+        const n = (st) => results.filter((x) => x.status === st).length
+        console.log(`Moved ${n('added')} key${n('added') === 1 ? '' : 's'} into your vaults; ${n('kept')} were there already${n('error') ? `; ${n('error')} failed (run again)` : ''}.`)
+        for (const x of results.filter((x) => x.status === 'error')) console.error(`  ${x.service === DEFAULT_SERVICE ? x.name : `${x.service}/${x.name}`}: ${x.error}`)
+        return
+      }
       if (sub === 'import') {
         // A Google OAuth client file (client_secret_….json from the Cloud Console): stores ID and secret.
         const file = positional()[1]
@@ -464,6 +512,7 @@ async function main() {
       }
       if (!name) throw new Error('taskdesk secret set|rm <NAME>')
       checkItem(DEFAULT_SERVICE, name)
+      if (name === LINK_NAME) throw new Error(`${LINK_NAME} is Taskdesk's link: taskdesk secret link.`)
       if (sub === 'set' && rest.includes('--from-gh')) {
         // The GitHub CLI holds the GitHub App's 8-hour token now (lib/github.mjs); a copy as a key would stop working.
         throw new Error('GitHub needs no key: taskdesk github login signs in git, gh and the github connector together.')

@@ -34,6 +34,8 @@ export type Manager = {
   getItem(token: string, scope: string, id: string): Promise<{ meta: ItemMeta | null; secrets: ItemSecrets }>;
   listCards(token: string, scope: string): Promise<CardMeta[]>;
   getCard(token: string, scope: string, id: string): Promise<{ meta: CardMeta | null; secrets: CardSecrets | null }>;
+  /** Taskdesk's own vaults only: the values of these secrets (kind `secret`, pwstore.ts), for an approved key. */
+  getSecrets?(token: string, ids: string[]): Promise<Map<string, { name: string; value: string }>>;
 };
 
 export const LABELS: Record<ManagerId, string> = { onepassword: '1Password', bitwarden: 'Bitwarden', keepassxc: 'KeePassXC', taskdesk: 'Taskdesk' };

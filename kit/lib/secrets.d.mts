@@ -5,3 +5,6 @@ export function keychainDelete(service: string, account: string): boolean;
 export function getSecret(name: string): string | null;
 export function setSecret(name: string, value: string): void;
 export function deleteSecret(name: string): boolean;
+export function setLocalOnly(on?: boolean): void;
+export function localValues(): { service: string; name: string; value: string }[];
+export function listLocalItems(): { service: string; name: string; updatedAt?: string; check?: { ok: boolean | null; at: string; detail?: string } }[];

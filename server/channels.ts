@@ -29,6 +29,8 @@ import { DATA_DIR, getEvents, getTask, listTasks, onChange, type ChatEvent, type
 import { joinVoice, saveVoice, voiceResult } from './voice.ts';
 import { agentEntry, appendChat } from './chatlog.ts';
 import { uploadsDir } from './routes/media.ts';
+import { DEFAULT_SERVICE, findSecret, oldStoresRead, pw, putSecret, removeSecret, serverSecret } from './secrets.ts';
+import { archivedSecretOf } from './pwstore.ts';
 
 export type ChannelId = 'whatsapp' | 'telegram' | 'slack' | 'discord' | 'email' | 'imessage';
 export const CHANNEL_IDS: ChannelId[] = ['whatsapp', 'telegram', 'slack', 'discord', 'email', 'imessage'];
@@ -149,7 +151,47 @@ export function readJson<T>(file: string, fallback: T): T {
   }
 }
 
-/** An adapter's per-person files: config.json (allowlist and state, never a secret) and secret.json (tokens). */
+/** The plain keys of a messenger: kept as secrets in the person's vaults (Settings › Secrets, secrets.ts), under
+ *  these names; secret.json keeps only the rest (an email account's servers). */
+export const MESSENGER_KEYS: Partial<Record<ChannelId, Record<string, string>>> = {
+  telegram: { token: 'MESSENGER_TELEGRAM_TOKEN' },
+  discord: { token: 'MESSENGER_DISCORD_TOKEN' },
+  slack: { bot: 'MESSENGER_SLACK_BOT_TOKEN', app: 'MESSENGER_SLACK_APP_TOKEN' },
+  email: { password: 'MESSENGER_EMAIL_PASSWORD' },
+};
+
+/** A messenger's secret: secret.json with its keys from the vaults. A key still only in secret.json (from before the
+ *  vaults) moves there at this read; the file's copy is read until OLD_STORES_UNTIL, unless the vaults have that key
+ *  (at a level Taskdesk itself cannot open: then the messenger waits) or it was deleted there. Pure but for the
+ *  stores; tested in secrets.test.ts. */
+export function withKeys<S extends object>(id: ChannelId, p: string | null, file: S | null): S | null {
+  const map = MESSENGER_KEYS[id];
+  if (!map) return file;
+  const out = { ...(file ?? {}) } as Record<string, unknown>;
+  let any = !!file;
+  const who = pw(p);
+  for (const [field, name] of Object.entries(map)) {
+    const v = serverSecret(p, name);
+    const old = file && typeof (file as Record<string, unknown>)[field] === 'string' ? ((file as Record<string, unknown>)[field] as string) : '';
+    if (v) {
+      out[field] = v;
+      any = true;
+      continue;
+    }
+    delete out[field];
+    if (!old || findSecret(who, name) || archivedSecretOf(who, DEFAULT_SERVICE, name)) continue;
+    try {
+      putSecret(who, { name, value: old, from: 'messenger' });
+    } catch {
+      // not moved now: the next read tries again
+    }
+    if (oldStoresRead()) out[field] = old;
+  }
+  return any ? (out as S) : null;
+}
+
+/** An adapter's per-person files: config.json (allowlist and state, never a secret) and secret.json (the rest of its
+ *  secret; its keys are in the person's vaults, MESSENGER_KEYS). */
 export function store<C extends { allow: string[] }, S extends object>(id: ChannelId, empty: () => C) {
   const cfgFile = (p: string | null) => path.join(channelDir(id, p), 'config.json');
   const secFile = (p: string | null) => path.join(channelDir(id, p), 'secret.json');
@@ -163,8 +205,22 @@ export function store<C extends { allow: string[] }, S extends object>(id: Chann
       writeJson(cfgFile(p), next);
       return next;
     },
-    secret: (p: string | null): S | null => readJson<S | null>(secFile(p), null),
-    setSecret: (p: string | null, s: S | null) => (s ? writeJson(secFile(p), s) : fs.rmSync(secFile(p), { force: true })),
+    secret: (p: string | null): S | null => withKeys(id, p, readJson<S | null>(secFile(p), null)),
+    setSecret: (p: string | null, s: S | null) => {
+      const map = MESSENGER_KEYS[id] ?? {};
+      if (!s) {
+        for (const name of Object.values(map)) removeSecret(pw(p), name);
+        fs.rmSync(secFile(p), { force: true });
+        return;
+      }
+      const rest = { ...s } as Record<string, unknown>;
+      for (const [field, name] of Object.entries(map)) {
+        if (typeof rest[field] === 'string' && rest[field]) putSecret(pw(p), { name, value: rest[field] as string, from: 'messenger' });
+        delete rest[field];
+      }
+      // The file stays (it says the messenger is set up, `people` below), without the keys.
+      writeJson(secFile(p), rest);
+    },
     /** Everyone with a saved secret (the links to start after a restart). */
     people: (): string[] => {
       try {

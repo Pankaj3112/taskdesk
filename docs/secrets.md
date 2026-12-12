@@ -1,0 +1,68 @@
+# Secrets
+
+Settings › Secrets holds what programs and agents use: API keys, tokens, OAuth client ids and secrets, model-provider keys, messenger bot tokens and mail app passwords. Settings › Passwords holds what a person types into websites. Both live in the same vaults of Taskdesk's own password manager ([passwords.md](passwords.md)), on the person's own server or computer. Nothing goes through a central Taskdesk service.
+
+## What a secret is
+
+A vault item of kind `secret` (`server/pwstore.ts`): a name for scripts (`LINEAR_API_KEY`, the names `taskdesk secret` always had), a service (`taskdesk` for the kit's own keys; another one for Keychain-style keys such as a deploy token), a sealed `value` (max 64 KB), its history and an optional title. Next to the item, never sealed and never a value: its last check (`ok`, when, a short reason), its last use (when, by what, which task) and where it came from in the move (`keychain`, `kit`, `server`).
+
+Secrets go into the person's vaults named after their level:
+
+| Level | Vault | Who opens a value |
+| --- | --- | --- |
+| Fills at once | Keys | Taskdesk itself and every program of the person, at once |
+| Asks you | Keys (asks you) | a task, after the person approves on their phone or computer (Face ID, Touch ID); per task, until it ends |
+| Never for agents | Keys (never for agents) | only the person, on their phone or computer |
+
+The levels are the same as for passwords. A secret moves to "Asks you" or "Never" only once the person has a device (the phone app or this computer, Settings › Passwords › Your devices): only those can open such a vault. It comes back to "Fills at once" from there. Taskdesk itself (model providers, voice, messengers) uses only "Fills at once" keys; the Secrets page says so on a key it uses at another level.
+
+Secrets never go to the phones' website vault payloads (`phoneVaultsOf`) and never into AutoFill.
+
+## One way to read a key
+
+Every reader goes through one function, which knows the levels:
+
+- In the service: `serverSecret(person, name)` (`server/secrets.ts`): model providers (`providers.ts` `readKey`/`readKeyFor`), voice, messenger bot tokens (`channels.ts`), the Secrets page's check. Only "Fills at once".
+- In the kit (`kit/lib/secrets.mjs`): `taskdesk secret get/set/rm/list/check`, `taskdesk headers`, `taskdesk run`, the connector gateway and the providers' `apiKeyHelper` (`taskdesk secret get NAME`). The kit asks the service over loopback (`/kitapi/secret/*`, `server/kitlink.ts`), with the person's own kit key. "Asks you" goes along with the session's `TASKDESK_TASK` and waits for the approval (about 40 s); without a task it is refused with the reason, and so is "Never for agents".
+
+The kit's link (`TASKDESK_KIT_VAULT` in its own store: the Keychain on a Mac, `secrets.json` elsewhere) holds the service's loopback address and the person's key; the service keeps only the key's hash (`<data>/kit-links.json`). The service writes it at every start: on a computer into its own user's store, on a shared server through each person's kit (`taskdesk secret link --stdin`), never as root into their files. A test instance (its data under the tmp dir) never writes it; `TASKDESK_KIT_LINK=on|off` overrides.
+
+Without a link, or while the service does not answer, the kit reads its own store as before. Storing a key then fails with the reason, so no copy appears that the vaults do not know. The kit's own entries (the link, `TASKDESK_KIT_GATEWAY_TOKEN`, the GitHub App token) always stay in its store.
+
+## The move
+
+One time, by itself, at the service's start (`server/secretmigrate.ts`), for each person:
+
+1. The kit's store: the Keychain items of service `taskdesk` on a Mac, `secrets.json` elsewhere, with other services' keys too.
+2. On a shared server, the provider keys kept per person (`providers/<person>/`). On a one-person server, the keys of its env file (`TASKDESK_SECRET_<NAME>`).
+3. Messenger bot tokens move when they are first read (`MESSENGER_TELEGRAM_TOKEN`, `MESSENGER_DISCORD_TOKEN`, `MESSENGER_SLACK_BOT_TOKEN`, `MESSENGER_SLACK_APP_TOKEN`, `MESSENGER_EMAIL_PASSWORD`).
+
+Every key keeps its name and goes to "Fills at once" (agents used all of them at once before). The move is safe to run again: a key the vaults have keeps its value there, and a key deleted there stays deleted. One key that fails never stops the others, and the next start tries again (`<data>/secrets-migration.json`). There are no lists of exceptions.
+
+The old copies are read only from then on: nothing writes or deletes them, and a key not in the vaults is still read from them until `OLD_STORES_UNTIL` (2027-06-30, `server/secrets.ts`). A later release removes them.
+
+## Agents
+
+- `taskdesk secret set NAME` (or the app's `POST /api/secrets/set`) stores a key at "Fills at once"; an existing key keeps its level.
+- `taskdesk secret get NAME` reads it at its level; exit code 3 and the reason when the level refuses.
+- `taskdesk secret list --json` lists names, levels and checks, never a value, and reads no value (no approval is asked for a list).
+- Delete, another level and reveal are the person's own clicks.
+
+## API
+
+| Call | What |
+| --- | --- |
+| `GET /api/secrets` | every secret of the person (never a value) with level, check, last use, "Used by", plus connector keys not stored yet (`missing`) |
+| `GET /api/secrets/needs` | the shared count of what needs the person |
+| `POST /api/secrets/set` | `{ name, service?, value, title?, level? }` |
+| `POST /api/secrets/delete` | into its vault's archive |
+| `POST /api/secrets/level` | `{ name, service?, level }`, out of "Fills at once" |
+| `POST /api/secrets/reveal` | a "Fills at once" value; the person only, never from the server itself on a shared server |
+| `POST /api/secrets/check` | one cheap request with a key of a known service (Stripe, GitHub, Linear, Slack, Resend, OpenRouter, OpenAI, HubSpot, Cal.com, Telnyx) |
+| `POST /api/secrets/title` | `{ name, service?, title }` |
+
+"Used by" is computed, never stored (`server/secretusage.ts`): connectors (their keys), model providers (`providers.json` `key`), voice (the cloud service picked), messengers and agents' own keys (`AGENT_<AGENT>_<VAR>`).
+
+## Tests
+
+`server/secrets.test.ts` (storage, sealing, levels and approvals, the kit API, the move: idempotent and partly failing, messengers, "Used by", the date) and `kit/test/vaultlink.test.mjs` (the kit's reading paths: vault first, the old copy, deleted keys, refusals, Taskdesk not answering, the link).

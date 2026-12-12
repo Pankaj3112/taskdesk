@@ -79,7 +79,8 @@ test('server mode: one token from the environment, no Keychain, no secrets in th
   assert.equal(r.sw.ok, false);
   assert.match(r.sw.message, /not available in server mode/i);
   assert.equal(r.key, 'or-test-key');
-  assert.match(r.keyCmd, /TASKDESK_SECRET_OPENROUTER_API_KEY/);
+  // A key is stored in the vaults now (Settings › Secrets or the kit); the env file's copy is read until the move.
+  assert.match(r.keyCmd, /secret set OPENROUTER_API_KEY/);
 });
 
 test('server mode without a token shows the account as expired', () => {

@@ -12,10 +12,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { isLoginToken } from './pwmanagers.ts';
 import { resolveClaude } from './claudebin.ts';
 
-export const secretsDir = () => process.env.TASKDESK_SECRETS_DIR || '/srv/taskdesk/secrets';
+// On a computer (not server mode) the same files live under the data folder: Taskdesk's own vaults (pwstore.ts) run
+// there too, for Settings › Secrets. A Mac keeps a vault's key in the Keychain instead (vaultKeychain below).
+export const secretsDir = () =>
+  process.env.TASKDESK_SECRETS_DIR || (process.env.TASKDESK_MODE === 'server' ? '/srv/taskdesk/secrets' : path.join(process.env.TASKDESK_DATA || path.join(os.homedir(), '.taskdesk'), 'secrets'));
 
 /** Account ids and person ids: lower case letters, digits and dashes (file names). */
 export const SAFE_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -366,7 +370,31 @@ const loginTokenFile = (person: string, slug: string) => {
 };
 /** A service-account token: one line, no spaces (1Password's start with "ops_"). */
 export const isServiceAccountToken = (t: string) => /^ops_[A-Za-z0-9_\-+/=.]{40,4000}$/.test(t);
+/** A Mac (not server mode): a vault's token goes into the login Keychain (service `taskdesk-vault`, account
+ *  `<person or _single>/<slug>`), as the kit keeps its keys there; the vault file itself holds only sealed fields.
+ *  TASKDESK_KIT_SECRETS=file keeps it in the file store (tests). */
+const vaultKeychain = () => process.platform === 'darwin' && process.env.TASKDESK_MODE !== 'server' && process.env.TASKDESK_KIT_SECRETS !== 'file';
+const VAULT_SERVICE = 'taskdesk-vault';
+const keychainAccount = (person: string, slug: string) => {
+  loginTokenFile(person, slug); // checks both names
+  return `${person || '_single'}/${slug}`;
+};
+function keychain(args: string[]): string | null {
+  try {
+    return execFileSync('/usr/bin/security', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    return null;
+  }
+}
 export const readLoginToken = (person: string, slug: string): string | null => {
+  if (vaultKeychain()) {
+    try {
+      const v = keychain(['find-generic-password', '-s', VAULT_SERVICE, '-a', keychainAccount(person, slug), '-w'])?.trim();
+      if (v) return v;
+    } catch {
+      return null;
+    }
+  }
   try {
     return readSecret(loginTokenFile(person, slug));
   } catch {
@@ -376,11 +404,23 @@ export const readLoginToken = (person: string, slug: string): string | null => {
 export function writeLoginToken(person: string, slug: string, token: string) {
   const t = token.trim();
   if (!isLoginToken(t)) throw new Error('That is not a token of a password manager Taskdesk reads.');
+  if (vaultKeychain()) {
+    // -U replaces an item there; the value goes in as hex (never cut, never shown in a process list as text).
+    if (keychain(['add-generic-password', '-U', '-s', VAULT_SERVICE, '-a', keychainAccount(person, slug), '-X', Buffer.from(t, 'utf8').toString('hex')]) === null) throw new Error('The Keychain refused the vault key.');
+    return;
+  }
   ensureDir(secretsDir());
   ensureDir(path.join(secretsDir(), 'onepassword'));
   writeSecret(loginTokenFile(person, slug), t);
 }
 export const deleteLoginToken = (person: string, slug: string) => {
+  if (vaultKeychain()) {
+    try {
+      if (keychain(['delete-generic-password', '-s', VAULT_SERVICE, '-a', keychainAccount(person, slug)]) !== null) return true;
+    } catch {
+      return false;
+    }
+  }
   try {
     return removeSecret(loginTokenFile(person, slug));
   } catch {
