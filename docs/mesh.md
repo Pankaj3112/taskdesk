@@ -106,9 +106,11 @@ each waiting request ran a failed node start again, each up to a minute.
    response of Server-Sent Events through the same path. Nothing on it buffers: the node's proxy flushes at once
    (`FlushInterval: -1`) and has no response timeout (`ResponseHeaderTimeout: 0`, no `WriteTimeout`); the server's
    node (`tailscale serve --http`) is Go's reverse proxy, which flushes `text/event-stream` at once. A heartbeat
-   comment every 20 s keeps NAT and proxies from closing it as idle and lets the app see a dead path (45 s without a
-   byte: it connects again). It is not a request of rule 2: it has no budget and backs off by itself (1, 2, 5, 10 s);
-   while it is down the polls run as before.
+   comment every 20 s keeps NAT and proxies from closing it as idle and lets the app see a dead path (2.5 heartbeats
+   without a byte, at least 45 s: it connects again). It is not a request of rule 2: it has no budget and backs off by itself
+   (1, 2, 5, 10 s); while it is down the polls run as before. The server's side cannot see a phone that vanished: it
+   writes to its own node on 127.0.0.1, so the heartbeats succeed until that node gives up the connection. At most 6
+   streams per person bound these, and a phone's new stream ends its oldest one (`event: replaced`).
 
 What only a real phone shows: Wi-Fi to mobile data and back while a task starts, a return after minutes in the
 background, a send right before leaving the app, airplane mode for 10 s then a send.

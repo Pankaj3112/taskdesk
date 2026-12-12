@@ -9,7 +9,7 @@ final class LiveStreamTests: XCTestCase {
     }
 
     func testHelloTasksAndTask() {
-        let got = feed("retry: 2000\nevent: hello\ndata: {\"v\":3,\"hb\":20000}\n\nevent: tasks\ndata: {\"v\":4}\n\nevent: task\ndata: {\"id\":\"0a1b2c3d\"}\n\n")
+        let got = feed("retry: 2000\nevent: hello\ndata: {\"hb\":20000}\n\nevent: tasks\ndata: {}\n\nevent: task\ndata: {\"id\":\"0a1b2c3d\"}\n\n")
         XCTAssertEqual(got.map(\.event), ["hello", "tasks", "task"])
         XCTAssertEqual(SSEParser.taskId(got[2].data), "0a1b2c3d")
     }
@@ -29,6 +29,21 @@ final class LiveStreamTests: XCTestCase {
     func testTaskIdOfBadDataIsNil() {
         XCTAssertNil(SSEParser.taskId("nope"))
         XCTAssertNil(SSEParser.taskId("{\"v\":1}"))
+    }
+
+    func testHeartbeatFromHello() {
+        XCTAssertEqual(SSEParser.heartbeat("{\"hb\":20000}"), 20)
+        XCTAssertNil(SSEParser.heartbeat("{}"))
+        XCTAssertNil(SSEParser.heartbeat("{\"hb\":0}"))
+    }
+
+    func testIdleWaitIsTwoAndAHalfHeartbeatsAtLeast45s() {
+        XCTAssertEqual(LiveStream.idleWait(heartbeat: 20), 50)
+        XCTAssertEqual(LiveStream.idleWait(heartbeat: 5), 45)
+    }
+
+    func testReplacedIsAnEvent() {
+        XCTAssertEqual(feed("event: replaced\ndata: {}\n\n").map(\.event), ["replaced"])
     }
 
     func testBackoffEndsAtTenSeconds() {

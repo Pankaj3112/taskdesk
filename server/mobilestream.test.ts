@@ -14,6 +14,7 @@ process.env.TASKDESK_DATA = data;
 process.env.TASKDESK_PEOPLE_HOME = homes;
 process.env.TASKDESK_STREAM_HEARTBEAT_MS = '150';
 process.env.TASKDESK_STREAM_GAP_MS = '50';
+process.env.TASKDESK_STREAM_LIST_GAP_MS = '50';
 for (const u of ['td-ann', 'td-bob']) fs.mkdirSync(path.join(homes, u));
 const person = (id: string) => ({ id, name: id, logins: [`${id}@example.com`], linuxUser: `td-${id}`, admin: false, git: { name: id, email: `${id}@example.com` }, gateway: { port: 7400 }, accountOrder: [], allowAgentWake: 'no' });
 fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify({ people: [person('ann'), person('bob')] }));
@@ -106,13 +107,33 @@ test("the stream says when the list or a readable task's chat changes, never ano
   deleteTask(task.id);
   await until('a deleted task changes the list', () => bob.events().filter((e) => e.event === 'tasks').length > listBefore, 3000);
 
+  // A task that leaves the list (an Inbox conversation no longer listed; its owner's alone) changes the list of its owner.
+  const conv = createTask({ prompt: 'conv', cwd: work, model: 'sonnet', owner: 'ann', channel: 'inbox' });
+  const count = () => ann.events().filter((e) => e.event === 'tasks').length;
+  const hiddenBefore = count();
+  updateTask(conv.id, { listed: true });
+  await until('a listed conversation changes the list', () => count() > hiddenBefore, 3000);
+  const shownBefore = count();
+  updateTask(conv.id, { listed: false });
+  await until('a task that left the list changes it', () => count() > shownBefore, 3000, { detail: () => ann.text() });
+  // No server-wide counter in what goes out.
+  assert.ok(!/"v"/.test(bob.text()), bob.text());
+
   assert.equal(streamCount(), 2);
   ann.end();
   bob.end();
   await until('closed streams are let go', () => streamCount() === 0, 3000);
 });
 
-test(`at most ${MAX_PER_PERSON} streams per person: a new one ends the oldest`, async () => {
+test('a revoked token ends its open stream at the next heartbeat', async () => {
+  const s = await open(mobileTokenFor('bob'));
+  await until('hello', () => has(s, 'hello'), 3000);
+  fs.writeFileSync(path.join(data, 'mobile-tokens', 'bob'), `${'n'.repeat(43)}\n`, { mode: 0o600 });
+  await until('the stream ends', () => s.ended(), 3000);
+  await until('let go', () => streamCount() === 0, 3000);
+});
+
+test(`at most ${MAX_PER_PERSON} streams per person: a new one ends the oldest, which hears it was replaced`, async () => {
   const token = mobileTokenFor('ann');
   const list: Open[] = [];
   for (let i = 0; i < MAX_PER_PERSON; i++) list.push(await open(token));
@@ -120,6 +141,7 @@ test(`at most ${MAX_PER_PERSON} streams per person: a new one ends the oldest`, 
   const other = await open(mobileTokenFor('bob'));
   const extra = await open(token);
   await until('the oldest stream ends', () => list[0].ended(), 3000);
+  assert.ok(has(list[0], 'replaced'), list[0].text());
   assert.equal(streamCount(), MAX_PER_PERSON + 1, "the other person's stream stays");
   assert.ok(!list[1].ended() && !other.ended());
   for (const s of [...list, other, extra]) s.end();

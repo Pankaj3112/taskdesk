@@ -620,7 +620,10 @@ export function mobileHandler(api: ApiHandler, media: Handler, whois: Whois = ta
         }
         // The push stream (mobilestream.ts): Server-Sent Events that say when the list or a chat changed, so the app
         // loads them then instead of polling; only about tasks this person may read.
-        if (url.pathname === '/api/stream' && method === 'GET') return void openStream(ctx, req, res, url);
+        if (url.pathname === '/api/stream' && method === 'GET') {
+          // At every heartbeat the token is checked again like a new request: a revoked one or a removed person ends it.
+          return void openStream(ctx, req, res, url, async () => (await mobileCtxFor(req, whois))?.person === ctx.person);
+        }
         // A send the app repeats after it lost the answer (same Idempotency-Key) gets the first answer again instead of
         // running twice (idempotency.ts; docs/mesh.md "Requests and the connection").
         return idempotent(ctx.person ?? '', req, res, () => {

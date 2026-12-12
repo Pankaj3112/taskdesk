@@ -171,6 +171,9 @@ final class Store: ObservableObject {
     /// The push stream is connected: the polls of the list and the open chat run only as a fallback.
     var streaming: Bool { stream.connected }
     nonisolated static let listFallback: TimeInterval = 30
+    /// When the last whole load (the list with the to-dos, issues and Bots) came in: the stream's `tasks` loads only the
+    /// list, so while it is connected the poll loads the whole every `listFallback` seconds.
+    private var fullAt: Date?
     private var reportedTimeZone: (pairing: Pairing, id: String)?
     private var reportingTimeZone = false
 
@@ -203,7 +206,7 @@ final class Store: ObservableObject {
     func pair(_ p: Pairing) {
         p.save()
         pairing = p
-        server = []; local = [:]; tasks = []; resetList(); listAt = nil; ListCache.clear()
+        server = []; local = [:]; tasks = []; resetList(); listAt = nil; fullAt = nil; ListCache.clear()
         me = nil; people = [:]
         loaded = false
         fetched = false
@@ -223,7 +226,7 @@ final class Store: ObservableObject {
         PwShared.clear()  // the vaults as last seen, waiting saves and the extension's server go with the pairing
         pairing = nil
         stream.stop()
-        server = []; local = [:]; tasks = []; resetList(); listAt = nil; ListCache.clear()
+        server = []; local = [:]; tasks = []; resetList(); listAt = nil; fullAt = nil; ListCache.clear()
         me = nil; people = [:]
     }
 
@@ -294,13 +297,16 @@ final class Store: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                // The stream says when the list changed: the poll only catches what it might have missed.
-                if self.streaming, let at = self.listAt, Date().timeIntervalSince(at) < Store.listFallback { return }
+                // A stream that waited out a pause (an older server, replaced by another phone) starts again.
+                self.stream.start(self.api)
+                // The stream says when the list changed: the poll only catches what it might have missed, and brings
+                // the to-dos, issues and Bots, which the stream's list loads leave out.
+                if self.streaming, let at = self.fullAt, Date().timeIntervalSince(at) < Store.listFallback { return }
                 await self.refresh()
             }
         }
-        stream.onList = { [weak self] in Task { @MainActor in await self?.refresh() } }
-        stream.start(api)
+        stream.onList = { [weak self] in Task { @MainActor in await self?.refresh(full: false) } }
+        stream.start(api, front: true)
         // Tailscale: connections kept alive from before may be dead now. The Taskdesk network needs no reset (its
         // connections go to the node on 127.0.0.1); cancelling them only turned requests under way into errors.
         if pairing?.mesh == nil { API.resetConnections() }
@@ -368,17 +374,24 @@ final class Store: ObservableObject {
 
     private var inFlight = false
     private var again = false
+    private var againFull = false
 
     /// Loads the list. Only one request at a time, so slow requests do not pile up; a call while one runs
     /// (after an action) loads once more when it is done, so the result of the action always shows.
+    /// `full: false` (the push stream's `tasks`): only the list, not the to-dos, issues and Bots.
     @discardableResult
-    func refresh() async -> Bool {
+    func refresh(full: Bool = true) async -> Bool {
         guard let api else { return false }
-        if inFlight { again = true; return false }
+        if inFlight { again = true; if full { againFull = true }; return false }
         inFlight = true
         defer {
             inFlight = false
-            if again { again = false; Task { await refresh() } }
+            if again {
+                let f = againFull
+                again = false
+                againFull = false
+                Task { await refresh(full: f) }
+            }
         }
         var ok = false
         do {
@@ -390,9 +403,12 @@ final class Store: ObservableObject {
                 withAnimation(.snappy) { if !fetched { fetched = true }; publish() }
                 ChatCache.prefetch(list, api: api)
             }
-            if let page = try? await api.todos(), page.todos != ownTodos || page.groups != todoGroups { ownTodos = page.todos; todoGroups = page.groups }
-            await loadIssues()
-            if me?.caps?.bots == true, let b = try? await api.bots(), b != bots { withAnimation(.snappy) { bots = b } }
+            if full {
+                if let page = try? await api.todos(), page.todos != ownTodos || page.groups != todoGroups { ownTodos = page.todos; todoGroups = page.groups }
+                await loadIssues()
+                if me?.caps?.bots == true, let b = try? await api.bots(), b != bots { withAnimation(.snappy) { bots = b } }
+                fullAt = Date()
+            }
             // Only real changes: a @Published value fires on every set, also the same value, and redraws every screen.
             if error != nil { error = nil }
             if offline { offline = false }
