@@ -24,6 +24,8 @@ const store = await import('./store.ts');
 const tokens = await import('./tokenstore.ts');
 const usage = await import('./secretusage.ts');
 const channels = await import('./channels.ts');
+const authz = await import('./authz.ts');
+const kitsec = await import('../kit/lib/secrets.mjs');
 
 const VALUE = ['lin', 'api', 'test', 'value', '0123456789'].join('_');
 
@@ -95,23 +97,27 @@ test('levels: a higher level needs a device; Never is refused to every program; 
   assert.equal((await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit' })).ok, false);
   assert.equal(((await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit' })) as { why: string }).why, 'no-task');
   const task = store.createTask({ prompt: 'deploy', cwd: data, model: 'opus', owner: 'ann', title: 'Deploy the site' } as Parameters<typeof store.createTask>[0]);
-  const ask = await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit', task: task.id });
+  // The task's id alone is not enough: the read must carry its session's key (TASKDESK_TASK_KEY).
+  assert.equal(((await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit', task: task.id })) as { why: string }).why, 'no-task');
+  const taskKey = authz.mcpTokenFor(task.id);
+  assert.equal(((await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit', task: task.id, taskKey: 'x'.repeat(43) })) as { why: string }).why, 'no-task');
+  const ask = await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit', task: task.id, taskKey });
   assert.equal(!ask.ok && ask.why, 'asks');
   const g = sl.getLoginGrant((ask as { grant: string }).grant)!;
   assert.equal(g.kind, 'secret');
   assert.deepEqual(g.sites, ['CLOUDFLARE_TOKEN (key)']);
   // Asking again joins the same request.
-  const ask2 = await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit', task: task.id });
+  const ask2 = await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit', task: task.id, taskKey });
   assert.equal((ask2 as { grant: string }).grant, g.id);
   // Bob's task cannot ask for Ann's key.
   const bobs = store.createTask({ prompt: 'x', cwd: data, model: 'opus', owner: 'bob' } as Parameters<typeof store.createTask>[0]);
-  assert.equal(((await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit', task: bobs.id })) as { why: string }).why, 'no-task');
+  assert.equal(((await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit', task: bobs.id, taskKey: authz.mcpTokenFor(bobs.id) })) as { why: string }).why, 'no-task');
   // The phone opens its release copy and approves.
   const lv = sl.vaultsOf('ann').find((x) => x.slug === asks.vault.slug)!;
   const token = sealed.open(phone.getPrivateKey(), phonePub, lv.sealed!, sealed.aadFor('release', 'ann', asks.vault.slug));
   const done = await sl.approveLogin('ann', g.id, { [asks.vault.slug]: token }, g.rev);
   assert.equal(done.state, 'active', done.error);
-  const ok = await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit', task: task.id });
+  const ok = await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit', task: task.id, taskKey });
   assert.deepEqual(ok, { ok: true, value: 'cf-example-value', level: 'approval' });
   // Only for that task; its end drops the value.
   assert.equal(sl.activeSecretValue('another', asks.vault.slug, asks.item.id), null);
@@ -139,7 +145,7 @@ test('the kit API: only the person\'s key, on loopback; get, set, list, rm, chec
     assert.equal(kl.personOfKitKey(bobKey), 'bob');
     assert.equal((await kit(server, bobKey, 'secret/set', { name: 'CAL_API_KEY', value: 'cal_live_example' })).status, 200);
     const got = await kit(server, bobKey, 'secret/get', { name: 'CAL_API_KEY' });
-    assert.deepEqual(got, { status: 200, body: { value: 'cal_live_example', level: 'free' } });
+    assert.deepEqual(got, { status: 200, body: { value: 'cal_live_example', level: 'free', kitapi: 1 } });
     // Ann's keys are not Bob's.
     assert.equal((await kit(server, bobKey, 'secret/get', { name: 'LINEAR_API_KEY' })).status, 404);
     const list = await kit(server, bobKey, 'secret/list');
@@ -147,8 +153,19 @@ test('the kit API: only the person\'s key, on loopback; get, set, list, rm, chec
     assert.ok(!JSON.stringify(list.body).includes('cal_live_example'), 'a list never holds a value');
     assert.equal((await kit(server, bobKey, 'secret/checked', { name: 'CAL_API_KEY', ok: false, detail: 'Cal.com refused it (401)' })).status, 200);
     assert.equal(s.findSecret('bob', 'CAL_API_KEY')?.item.secret?.check?.ok, false);
-    assert.deepEqual((await kit(server, bobKey, 'secret/rm', { name: 'CAL_API_KEY' })).body, { ok: true, removed: true });
+    // Deleting is the person's click: the kit has no call for it.
+    assert.equal((await kit(server, bobKey, 'secret/rm', { name: 'CAL_API_KEY' })).status, 404);
+    assert.ok(s.findSecret('bob', 'CAL_API_KEY'));
+    s.removeSecret('bob', 'CAL_API_KEY');
     assert.deepEqual((await kit(server, bobKey, 'secret/list')).body.archived, ['taskdesk/CAL_API_KEY']);
+    // A new value: the list tells the kit its old copy is stale.
+    s.putSecret('bob', { name: 'ROTATE_ME', value: 'one' });
+    assert.equal(((await kit(server, bobKey, 'secret/list')).body.items as { name: string; replaced?: boolean }[]).find((i) => i.name === 'ROTATE_ME')?.replaced, undefined);
+    s.putSecret('bob', { name: 'ROTATE_ME', value: 'two' });
+    assert.equal(((await kit(server, bobKey, 'secret/list')).body.items as { name: string; replaced?: boolean }[]).find((i) => i.name === 'ROTATE_ME')?.replaced, true);
+    s.removeSecret('bob', 'ROTATE_ME');
+    // Every answer says it is the kit API (an older Taskdesk's does not: the kit then treats it as not linked).
+    assert.equal((await kit(server, 'tdk_wrong', 'ping', {})).body.kitapi, 1);
     // A new key ends the old one.
     const newer = kl.newKitKey('bob');
     assert.equal((await kit(server, bobKey, 'ping', {})).status, 401);
@@ -158,16 +175,28 @@ test('the kit API: only the person\'s key, on loopback; get, set, list, rm, chec
   }
 });
 
-test('the kit link is written only by the service on its own port (a test instance never takes it over)', () => {
+test('the kit link: only the service on the default port hands it out; a second instance cannot take it over', () => {
   assert.equal(kl.linksAllowed(5270, {}), true);
   assert.equal(kl.linksAllowed(5271, { TASKDESK_DATA: '/tmp/td-test' }), false, 'a test instance');
   assert.equal(kl.linksAllowed(5271, { TASKDESK_DATA: path.join(os.tmpdir(), 'td-x') }), false);
-  assert.equal(kl.linksAllowed(5280, {}), true, 'a real install on another port');
-  assert.equal(kl.linksAllowed(5280, { TASKDESK_DATA: '/srv/taskdesk/data' }), true);
-  assert.equal(kl.linksAllowed(5271, { TASKDESK_KIT_LINK: 'on' }), true);
+  assert.equal(kl.linksAllowed(5280, {}), false, 'another instance on another port, whatever its data folder');
+  assert.equal(kl.linksAllowed(5280, { TASKDESK_DATA: '/srv/taskdesk/data' }), false);
+  assert.equal(kl.linksAllowed(5270, { TASKDESK_DATA: '/tmp/td-test' }), false, 'test data on the default port');
+  assert.equal(kl.linksAllowed(5271, { TASKDESK_KIT_LINK: 'on' }), true, 'a real install on another port says so');
   assert.equal(kl.linksAllowed(5270, { TASKDESK_KIT_LINK: 'off' }), false);
   const v = JSON.parse(kl.linkValue(5270, 'tdk_x'));
   assert.deepEqual(v, { v: 1, url: 'http://127.0.0.1:5270', key: 'tdk_x' });
+});
+
+test('a person\'s kit link is renewed when it points at another address', async () => {
+  const mig = await import('./secretmigrate.ts');
+  const key = kl.newKitKey('ann');
+  const hash = kl.kitLinkHash(key);
+  const calls: string[][] = [];
+  const run = (answer: string) => ({ text: async (_p: unknown, args: string[]) => (calls.push(args), args.includes('--hash') ? answer : 'Linked') });
+  assert.equal(await mig.ensurePersonLink({ id: 'ann', linuxUser: 'td-ann' }, 5270, run(`${hash} http://127.0.0.1:5270`)), 'ok');
+  assert.equal(await mig.ensurePersonLink({ id: 'ann', linuxUser: 'td-ann' }, 5270, run(`${kl.kitKeyHash('ann')} http://127.0.0.1:5271`)), 'new', 'another port');
+  assert.equal(await mig.ensurePersonLink({ id: 'ann', linuxUser: 'td-ann' }, 5270, run(kl.kitKeyHash('ann')!)), 'new', 'an older kit without the address');
 });
 
 test('the move: every key on its own, a second run changes nothing, a failed one is tried again', async () => {
@@ -204,9 +233,10 @@ test('the move: every key on its own, a second run changes nothing, a failed one
   // The kit has the key now (its hash matches): no new link next time.
   const hash = kl.kitKeyHash('bob')!;
   calls.length = 0;
-  const again = await mig.moveKeys('bob', { port: 5270, who: { id: 'bob', linuxUser: 'td-bob' }, kit: { ...fakeKit, text: async (_p: unknown, args: string[]) => (calls.push(args), hash) } as never });
+  const again = await mig.moveKeys('bob', { port: 5270, who: { id: 'bob', linuxUser: 'td-bob' }, kit: { json: async (_p: unknown, args: string[]) => (calls.push(args), { results: [{ service: 'taskdesk', name: 'SLACK_USER_TOKEN', status: 'kept' }, { service: 'taskdesk', name: 'BROKEN', status: 'error', error: 'refused' }] }), text: async (_p: unknown, args: string[]) => (calls.push(args), `${hash} http://127.0.0.1:5270`) } as never });
   assert.deepEqual(calls.map((c) => c.join(' ')), ['secret link --hash', 'secret migrate']);
   assert.equal(again.failed.length, 1);
+  assert.equal(again.added, st.added, 'a second run adds nothing to the count');
   // A kit that is not there: the state says why, nothing is lost.
   const down = await mig.moveKeys('bob', { port: 5270, who: { id: 'bob', linuxUser: 'td-bob' }, kit: { text: async () => Promise.reject(new Error('no kit')), json: async () => ({}) } as never });
   assert.equal(down.done, false);
@@ -251,4 +281,44 @@ test('old stores are read only until the date in the code', () => {
   assert.equal(s.OLD_STORES_UNTIL, '2027-06-30');
   assert.equal(s.oldStoresRead(Date.parse('2027-06-29T12:00:00Z')), true);
   assert.equal(s.oldStoresRead(Date.parse('2027-07-01T00:00:00Z')), false);
+});
+
+test('the same name in an older store and the vaults: the server\'s copy goes first, another value is a conflict, never silent', async () => {
+  const mig = await import('./secretmigrate.ts');
+  tokens.writeProviderKey('bob', 'OPENAI_API_KEY', 'sk-server-copy');
+  // The person's kit kept the same provider key with another value, and one with the same value.
+  tokens.writeProviderKey('bob', 'MISTRAL_API_KEY', 'same-value');
+  const kitItems = [{ service: 'taskdesk', name: 'OPENAI_API_KEY', value: 'sk-kit-copy' }, { service: 'taskdesk', name: 'MISTRAL_API_KEY', value: 'same-value' }];
+  const fakeKit = {
+    text: async (_p: unknown, args: string[]) => (args.includes('--hash') ? `${kl.kitKeyHash('bob')} http://127.0.0.1:5270` : 'Linked'),
+    json: async () => ({ results: kl.importSecrets('bob', kitItems, 'kit') }),
+  };
+  const st = await mig.moveKeys('bob', { port: 5270, who: { id: 'bob', linuxUser: 'td-bob' }, kit: fakeKit as never });
+  assert.equal(s.serverSecret('bob', 'OPENAI_API_KEY'), 'sk-server-copy', 'the server\'s copy wins for a provider key');
+  assert.deepEqual(st.conflicts, ['OPENAI_API_KEY']);
+  assert.equal(s.findSecret('bob', 'OPENAI_API_KEY')?.item.secret?.conflict?.from, 'kit');
+  assert.equal(s.findSecret('bob', 'MISTRAL_API_KEY')?.item.secret?.conflict, undefined, 'the same value is no conflict');
+  // It needs the person (Settings › Secrets), and a new value settles it.
+  const routes = await import('./routes/secrets.ts');
+  const rows = await routes.rowsOf('bob');
+  assert.equal(rows.find((r) => r.name === 'OPENAI_API_KEY')?.conflict?.from, 'kit');
+  assert.ok((await routes.needsOf('bob')).secrets >= 1);
+  s.putSecret('bob', { name: 'OPENAI_API_KEY', value: 'sk-picked' });
+  assert.equal(s.findSecret('bob', 'OPENAI_API_KEY')?.item.secret?.conflict, undefined);
+  // The kit's list says: never read the old copy of a conflict.
+  assert.deepEqual(kitsec.guardsOf([{ service: 'taskdesk', name: 'A', level: 'free', conflict: true }]), { 'taskdesk/A': 'conflict' });
+});
+
+test('Taskdesk\'s own services never become secrets; ones an earlier move put there are removed at the start', async () => {
+  assert.throws(() => s.putSecret('ann', { name: 'ann@example.com', service: 'taskdesk-claude-tokens', value: 'tok' }), /Taskdesk's own/);
+  assert.equal(kl.importSecrets('ann', [{ service: 'taskdesk-claude-tokens', name: 'ann@example.com', value: 'tok' }], 'kit')[0].status, 'error');
+  // An item an earlier version moved in.
+  const v = s.secretsVault('ann');
+  pw.putItem('ann', v.slug, { kind: 'secret', title: 'x', value: 'oauth-token', secret: { name: 'ann@example.com', service: 'taskdesk-claude-tokens' } });
+  assert.ok(s.allSecrets('ann').some((f) => f.item.secret?.service === 'taskdesk-claude-tokens'));
+  const mig = await import('./secretmigrate.ts');
+  mig.startSecretMoves(5299);
+  assert.ok(!s.allSecrets('ann').some((f) => f.item.secret?.service === 'taskdesk-claude-tokens'));
+  assert.ok(!fs.readFileSync(path.join(data, 'passwords', 'ann', `${v.slug}.json`), 'utf8').includes('taskdesk-claude-tokens'), 'gone for good, not archived');
+  assert.ok(s.findSecret('ann', 'LINEAR_API_KEY'), 'other secrets stay');
 });

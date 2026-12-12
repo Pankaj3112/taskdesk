@@ -3,12 +3,12 @@ import type { SecretRow, SecretUse } from "./api.ts";
 import { CATALOG } from "./connectorCatalog.ts";
 
 /** Which part of the list a secret is in. */
-export function partOf(r: Pick<SecretRow, "missing" | "check" | "serverCannot" | "usedBy">): "needs" | "used" | "agents" {
-  if (r.missing || r.check?.ok === false || r.serverCannot) return "needs";
+export function partOf(r: Pick<SecretRow, "missing" | "check" | "serverCannot" | "conflict" | "usedBy">): "needs" | "used" | "agents" {
+  if (r.missing || r.check?.ok === false || r.serverCannot || r.conflict) return "needs";
   return r.usedBy.length ? "used" : "agents";
 }
 /** The list in its order: what needs you, then in use, then agents and scripts; by name within each. */
-export function sortSecrets<T extends Pick<SecretRow, "missing" | "check" | "serverCannot" | "usedBy" | "name" | "service">>(rows: T[]): T[] {
+export function sortSecrets<T extends Pick<SecretRow, "missing" | "check" | "serverCannot" | "conflict" | "usedBy" | "name" | "service">>(rows: T[]): T[] {
   const rank = { needs: 0, used: 1, agents: 2 };
   return [...rows].sort((a, b) => rank[partOf(a)] - rank[partOf(b)] || (a.service === "taskdesk" ? 0 : 1) - (b.service === "taskdesk" ? 0 : 1) || a.name.localeCompare(b.name));
 }

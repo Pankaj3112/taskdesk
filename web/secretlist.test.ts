@@ -7,6 +7,7 @@ const row = (name: string, more: Record<string, unknown> = {}) => ({ name, title
 test("what needs you: a missing key, a failed check, a key Taskdesk cannot open at its level", () => {
   assert.equal(partOf(row("A", { missing: true })), "needs");
   assert.equal(partOf(row("B", { check: { ok: false, at: 1 } })), "needs");
+  assert.equal(partOf(row("C", { conflict: { at: 1, from: "kit" } })), "needs");
   assert.equal(partOf(row("C", { serverCannot: true })), "needs");
   assert.equal(partOf(row("D", { check: { ok: null, at: 1 } })), "agents");
   assert.equal(partOf(row("E", { usedBy: [{ kind: "connector", label: "linear connector", to: "connectors" }] })), "used");

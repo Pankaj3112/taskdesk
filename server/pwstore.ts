@@ -64,6 +64,11 @@ export type SecretMeta = {
   lastUse?: { at: number; by: string; task?: string; taskTitle?: string };
   /** Moved in from an older store (server/secretmigrate.ts): which one. */
   from?: string;
+  /** When a new value replaced the one it had: an old copy on the kit's computer is stale (never read, deleted). */
+  replaced?: number;
+  /** The move found another value for this name in an older store (`from`) than the vaults keep: the person picks
+   *  (Settings › Secrets shows it as needing them); a new value settles it. */
+  conflict?: { at: number; from: string };
 };
 
 export type StoredItem = {
@@ -1052,12 +1057,31 @@ export function secretValuesWithToken(token: string, ids: string[]): Map<string,
   }
   return out;
 }
+/** Deletes for good (no archive) every secret of these services: items that must never be in a vault. Returns how many. */
+export function purgeSecretsOf(person: string, services: Set<string>): number {
+  let n = 0;
+  for (const v of storedVaults(person)) {
+    const keep = v.items.filter((i) => !(i.kind === 'secret' && i.secret && services.has(i.secret.service)));
+    if (keep.length === v.items.length) continue;
+    n += v.items.length - keep.length;
+    const raw = read(person, v.slug);
+    if (!raw) continue;
+    raw.items = raw.items.filter((i) => !(i.kind === 'secret' && i.secret && services.has(i.secret.service)));
+    write(person, raw);
+    publishIndex(person, raw);
+  }
+  return n;
+}
+
 /** Notes a use or a check of a secret (metadata only). */
-export function noteSecret(person: string, slug: string, id: string, patch: { lastUse?: SecretMeta['lastUse']; check?: SecretMeta['check'] }) {
+export function noteSecret(person: string, slug: string, id: string, patch: { lastUse?: SecretMeta['lastUse']; check?: SecretMeta['check']; replaced?: number; conflict?: SecretMeta['conflict'] | null }) {
   const v = read(person, slug);
   const it = v?.items.find((i) => i.id === id && i.kind === 'secret' && i.secret);
   if (!v || !it) return;
-  it.secret = { ...it.secret!, ...patch };
+  const { conflict, ...rest } = patch;
+  it.secret = { ...it.secret!, ...rest };
+  if (conflict === null) delete it.secret.conflict;
+  else if (conflict) it.secret.conflict = conflict;
   write(person, v);
 }
 

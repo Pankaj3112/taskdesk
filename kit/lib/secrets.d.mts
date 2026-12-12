@@ -8,3 +8,6 @@ export function deleteSecret(name: string): boolean;
 export function setLocalOnly(on?: boolean): void;
 export function localValues(): { service: string; name: string; value: string }[];
 export function listLocalItems(): { service: string; name: string; updatedAt?: string; check?: { ok: boolean | null; at: string; detail?: string } }[];
+export function dropLocalCopy(service: string, name: string, why?: string): boolean;
+export const OWN: Set<string>;
+export function guardsOf(items: { service: string; name: string; level?: string; replaced?: boolean; conflict?: boolean }[], archived?: string[]): Record<string, string>;

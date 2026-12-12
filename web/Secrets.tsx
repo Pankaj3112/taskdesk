@@ -31,6 +31,7 @@ const usedText = (r: SecretRow, tr: (k: string, v?: Record<string, string | numb
 function checkText(r: SecretRow, tr: (k: string, v?: Record<string, string | number>) => string): { tone: "ok" | "bad" | "wait" | "muted"; text: string } {
   if (r.missing) return { tone: "bad", text: tr("No value yet") };
   if (r.serverCannot) return { tone: "bad", text: tr("Taskdesk cannot open it at this level") };
+  if (r.conflict) return { tone: "bad", text: tr("Two values: pick one") };
   if (!r.check) return { tone: "muted", text: r.checkable ? tr("Not checked yet") : tr("No automatic check") };
   if (r.check.ok === false) return { tone: "bad", text: r.check.detail || tr("Failed") };
   if (r.check.ok === null) return { tone: "wait", text: r.check.detail || tr("No automatic check") };
@@ -330,6 +331,7 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
       )}
       {r.level && r.level !== "free" && <div className="sec-note muted">{tr("Back to “Fills at once”, or to another level, on your phone or computer (Passwords there). Replacing the value here keeps its level.")}</div>}
       {r.level === "free" && !page.devices && <div className="sec-note muted">{tr("“Asks you” and “Never for agents” open on your phone or computer: set one up on Passwords first.")}</div>}
+      {r.conflict && <Notice tone="warn" inline>{tr("When Taskdesk moved your keys into the vaults, an older copy of this key had another value than the one kept here. Taskdesk uses the one here. Replace the value to keep the right one.")}</Notice>}
       {r.serverCannot && <Notice tone="warn" inline>{tr("Taskdesk itself uses this key (a model, voice or a messenger) and opens only keys that fill at once.")}</Notice>}
       <div className="sec-field">
         <span className="sec-label">{tr("Used by")}</span>

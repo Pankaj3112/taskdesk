@@ -34,6 +34,8 @@ export const DE_SECRETS: Record<string, string> = {
   'Agents and scripts': 'Agenten und Skripte',
   'No value yet': 'Noch kein Wert',
   'Taskdesk cannot open it at this level': 'Taskdesk kann ihn auf dieser Stufe nicht öffnen',
+  'Two values: pick one': 'Zwei Werte: wähle einen',
+  "When Taskdesk moved your keys into the vaults, an older copy of this key had another value than the one kept here. Taskdesk uses the one here. Replace the value to keep the right one.": 'Beim Umzug deiner Schlüssel in die Tresore hatte eine ältere Kopie dieses Schlüssels einen anderen Wert als der hier gespeicherte. Taskdesk nutzt den Wert hier. Ersetze den Wert, um den richtigen zu behalten.',
   'Not checked yet': 'Noch nicht geprüft',
   'No automatic check': 'Keine automatische Prüfung',
   'Not used yet': 'Noch nicht genutzt',

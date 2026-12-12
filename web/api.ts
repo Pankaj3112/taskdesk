@@ -1134,6 +1134,8 @@ export type SecretRow = {
   lastUse?: { at: number; by: string; task?: string; taskTitle?: string };
   usedBy: SecretUse[];
   checkable: boolean;
+  /** The move found another value for it in an older store (`from`): the person picks one; a new value settles it. */
+  conflict?: { at: number; from: string };
   serverCannot?: true;
   from?: string;
 };

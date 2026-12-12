@@ -11,8 +11,11 @@
 //   (Messenger bot tokens move when they are read first, channels.ts.)
 //
 // Every key on its own: one that fails never stops the rest, and the next start tries the failed ones again. A key
-// the vaults have already stays as it is there; one deleted there stays deleted. The old copies are never written or
-// deleted here; they are read only (secrets.ts oldSecret) until OLD_STORES_UNTIL.
+// the vaults have already stays as it is there; one deleted there stays deleted. Where a name is in two stores, the
+// server's copy (provider key files, the env file) goes in first; another value for it later is a `conflict` the
+// person settles (Settings › Secrets), never silently dropped. The old copies stay, read only (secrets.ts oldSecret,
+// the kit's readValue) until OLD_STORES_UNTIL, except a copy whose key changed in the vaults (another level, a new
+// value, deleted): that one goes (forgetOldCopy).
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './store.ts';
@@ -20,12 +23,14 @@ import { isMultiplayer, listPeople, type Person } from './people.ts';
 import { type ImportResult, LINK_NAME, importSecrets, kitKeyHash, kitLinkHash, linkValue, linksAllowed, newKitKey } from './kitlink.ts';
 import { kitJson, kitText } from './kit.ts';
 import { caps } from './mode.ts';
-import { envSecrets } from './secrets.ts';
+import { OWN_SERVICES, envSecrets } from './secrets.ts';
+import { purgeSecretsOf } from './pwstore.ts';
+import { getPerson } from './people.ts';
 import { providerKeyNames, readProviderKey } from './tokenstore.ts';
-import { keychainRead, keychainWrite, localValues, secretBackend } from '../kit/lib/secrets.mjs';
+import { dropLocalCopy, keychainRead, keychainWrite, localValues, secretBackend } from '../kit/lib/secrets.mjs';
 import { parseLink } from '../kit/lib/vaultlink.mjs';
 
-export type MoveState = { at: number; done: boolean; added: number; kept: number; failed: { name: string; error: string }[]; error?: string };
+export type MoveState = { at: number; done: boolean; added: number; kept: number; conflicts?: string[]; failed: { name: string; error: string }[]; error?: string };
 const FILE = () => path.join(DATA_DIR, 'secrets-migration.json');
 export function moveStates(): Record<string, MoveState> {
   try {
@@ -52,21 +57,25 @@ export function ensureLocalLink(port: number): 'ok' | 'new' {
   return 'new';
 }
 
-/** The same for a person of a shared server: their kit says its key's hash, and gets a new link when it differs. */
+/** The same for a person of a shared server: their kit says its key's hash and address, and gets a new link when
+ *  either differs. */
 export async function ensurePersonLink(p: Pick<Person, 'id' | 'linuxUser'>, port: number, run = { text: kitText }): Promise<'ok' | 'new'> {
-  const hash = (await run.text(p, ['secret', 'link', '--hash'])).trim();
-  if (hash && hash === kitKeyHash(p.id)) return 'ok';
+  const [hash, url] = (await run.text(p, ['secret', 'link', '--hash'])).trim().split(/\s+/);
+  if (hash && hash === kitKeyHash(p.id) && url === `http://127.0.0.1:${port}`) return 'ok';
   const key = newKitKey(p.id);
   await run.text(p, ['secret', 'link', '--stdin'], { stdin: linkValue(port, key) });
   return 'new';
 }
 
+const label = (r: { service: string; name: string }) => (r.service === 'taskdesk' ? r.name : `${r.service}/${r.name}`);
 const tally = (results: ImportResult[], prev?: MoveState): MoveState => ({
   at: Date.now(),
   done: !results.some((r) => r.status === 'error'),
+  // The total moved so far; this run's own count is what the log says.
   added: (prev?.added ?? 0) + results.filter((r) => r.status === 'added').length,
-  kept: results.filter((r) => r.status === 'kept').length,
-  failed: results.filter((r) => r.status === 'error').map((r) => ({ name: r.service === 'taskdesk' ? r.name : `${r.service}/${r.name}`, error: r.error ?? 'failed' })),
+  kept: results.filter((r) => r.status === 'kept' || r.status === 'conflict').length,
+  conflicts: results.filter((r) => r.status === 'conflict').map(label),
+  failed: results.filter((r) => r.status === 'error').map((r) => ({ name: label(r), error: r.error ?? 'failed' })),
 });
 
 /** Moves one person's keys (single user: person ''). Safe to run any number of times. */
@@ -74,25 +83,29 @@ export async function moveKeys(person: string, opts: { port: number; kit?: { jso
   const prev = moveStateOf(person);
   try {
     let results: ImportResult[] = [];
+    // The server's own copies first: for a provider key in both places the one Taskdesk used wins.
     if (!isMultiplayer()) {
       ensureLocalLink(opts.port);
-      results = importSecrets('', localValues(), secretBackend() === 'keychain' ? 'keychain' : 'kit');
       // A one-person server kept provider keys in its env file: they move too (the file is read only).
-      if (!caps.keychain) results = [...results, ...importSecrets('', envSecrets(), 'server')];
+      if (!caps.keychain) results = importSecrets('', envSecrets(), 'server');
+      results = [...results, ...importSecrets('', localValues(), secretBackend() === 'keychain' ? 'keychain' : 'kit')];
     } else {
       const who = opts.who!;
       const kit = opts.kit ?? { json: kitJson, text: kitText };
+      const files = providerKeyNames(person).map((name) => ({ service: 'taskdesk', name, value: readProviderKey(person, name) })).filter((x) => x.value);
+      results = importSecrets(person, files, 'server');
       await ensurePersonLink(who, opts.port, { text: kit.text });
       const j = (await kit.json(who, ['secret', 'migrate'], { timeoutMs: 120_000 })) as { results?: ImportResult[] };
-      results = Array.isArray(j?.results) ? j.results : [];
-      const files = providerKeyNames(person).map((name) => ({ service: 'taskdesk', name, value: readProviderKey(person, name) })).filter((x) => x.value);
-      results = [...results, ...importSecrets(person, files, 'server')];
+      results = [...results, ...(Array.isArray(j?.results) ? j.results : [])];
     }
     const st = tally(results, prev);
     saveState(person, st);
     // Moved keys change what the connectors' state says (a key that was missing): read it again (the shared count).
-    if (st.added && opts.who && !opts.kit) void import('./logins.ts').then((m) => m.refreshLogins(opts.who!, { notify: false })).catch(() => null);
-    if (st.added || st.failed.length) console.log(`[secrets] ${person || 'single'}: moved ${st.added} key(s) into the vaults${st.failed.length ? `, ${st.failed.length} failed (next start tries again)` : ''}`);
+    const added = results.filter((r) => r.status === 'added').length;
+    if (added && opts.who && !opts.kit) void import('./logins.ts').then((m) => m.refreshLogins(opts.who!, { notify: false })).catch(() => null);
+    const failedNow = JSON.stringify(st.failed) !== JSON.stringify(prev?.failed ?? []);
+    if (added || (st.failed.length && failedNow)) console.log(`[secrets] ${person || 'single'}: moved ${added} key(s) into the vaults${st.failed.length ? `, ${st.failed.length} failed (next start tries again)` : ''}`);
+    if (st.conflicts?.length && JSON.stringify(st.conflicts) !== JSON.stringify(prev?.conflicts ?? [])) console.log(`[secrets] ${person || 'single'}: ${st.conflicts.join(', ')} had another value in an older store; kept the vaults' value, the person picks in Settings › Secrets`);
     return st;
   } catch (e) {
     const st: MoveState = { at: Date.now(), done: false, added: prev?.added ?? 0, kept: prev?.kept ?? 0, failed: prev?.failed ?? [], error: (e as Error).message.slice(0, 300) };
@@ -102,26 +115,66 @@ export async function moveKeys(person: string, opts: { port: number; kit?: { jso
   }
 }
 
-/** At the start: every person whose move is not done yet (and their kit link, which may have gone). */
+/**
+ * At the start: every kit link is checked at once (the address may have changed: another port, a new key), items of
+ * Taskdesk's own services that an earlier move put into the vaults go, and after `delayMs` every person whose move
+ * is not done yet moves.
+ */
 export function startSecretMoves(port: number, delayMs = 20_000) {
-  if (!linksAllowed(port) || process.env.TASKDESK_SECRETS_MOVE === 'off') return;
+  for (const p of isMultiplayer() ? listPeople().map((x) => x.id) : ['']) {
+    const n = purgeSecretsOf(p, new Set(OWN_SERVICES));
+    if (n) console.log(`[secrets] ${p || 'single'}: removed ${n} item(s) of Taskdesk's own services from the vaults`);
+  }
+  if (!linksAllowed(port)) return;
+  if (!isMultiplayer()) {
+    try {
+      ensureLocalLink(port);
+    } catch (e) {
+      console.log(`[secrets] kit link: ${(e as Error).message}`);
+    }
+  } else {
+    void (async () => {
+      for (const p of listPeople()) await ensurePersonLink(p, port).catch((e) => console.log(`[secrets] ${p.id}: kit link: ${(e as Error).message}`));
+    })();
+  }
+  if (process.env.TASKDESK_SECRETS_MOVE === 'off') return;
   const t = setTimeout(() => {
     void (async () => {
       if (!isMultiplayer()) {
-        if (moveStateOf('')?.done) {
-          try {
-            ensureLocalLink(port);
-          } catch (e) {
-            console.log(`[secrets] kit link: ${(e as Error).message}`);
-          }
-        } else await moveKeys('', { port });
+        if (!moveStateOf('')?.done) await moveKeys('', { port });
         return;
       }
-      for (const p of listPeople()) {
-        if (moveStateOf(p.id)?.done) await ensurePersonLink(p, port).catch((e) => console.log(`[secrets] ${p.id}: kit link: ${(e as Error).message}`));
-        else await moveKeys(p.id, { port, who: p });
-      }
+      for (const p of listPeople()) if (!moveStateOf(p.id)?.done) await moveKeys(p.id, { port, who: p });
     })();
   }, delayMs);
   t.unref?.();
+}
+
+const tidyTimers = new Map<string, ReturnType<typeof setTimeout>>();
+/**
+ * A key changed in the vaults (secrets.ts oldCopyChanged): its old copy in the kit's store goes. Only when this
+ * service linked the kit (its key's hash is here and in the kit's link), so a test instance never touches a real store.
+ * A computer or a one-person server: this user's store, here. A shared server: the person's kit, `taskdesk secret tidy`.
+ */
+export function forgetOldCopy(person: string, service: string, name: string, why: string, run = { text: kitText }) {
+  if (!isMultiplayer()) {
+    const have = parseLink(keychainRead('taskdesk', LINK_NAME));
+    if (!have || kitKeyHash('') !== kitLinkHash(have.key)) return;
+    try {
+      dropLocalCopy(service, name, why);
+    } catch (e) {
+      console.log(`[secrets] old copy of ${name}: ${(e as Error).message}`);
+    }
+    return;
+  }
+  const p = getPerson(person);
+  if (!p || !kitKeyHash(person)) return;
+  // Several changes at once (a level change of many keys): one tidy.
+  clearTimeout(tidyTimers.get(person));
+  const t = setTimeout(() => {
+    tidyTimers.delete(person);
+    void run.text(p, ['secret', 'tidy']).catch((e) => console.log(`[secrets] ${person}: tidy: ${(e as Error).message}`));
+  }, 500);
+  t.unref?.();
+  tidyTimers.set(person, t);
 }

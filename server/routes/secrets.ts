@@ -63,6 +63,8 @@ export type SecretRow = {
   /** Taskdesk itself uses it (a provider, voice, a messenger) and cannot open it at this level. */
   serverCannot?: true;
   from?: string;
+  /** The move found another value for it in an older store (`from`): the person picks one (a new value settles it). */
+  conflict?: { at: number; from: string };
 };
 
 /** Every secret of the person, and the ones a connector waits for. */
@@ -88,6 +90,7 @@ export async function rowsOf(person: string): Promise<SecretRow[]> {
       checkable: checkableSecret(person, vault, item),
       ...(serverSide && vault.level !== 'free' ? { serverCannot: true as const } : {}),
       ...(m.from ? { from: m.from } : {}),
+      ...(m.conflict ? { conflict: m.conflict } : {}),
     };
   });
   // A key a connector needs, stored nowhere (not in the vaults, not in an older store): "No value yet".
@@ -107,12 +110,12 @@ export async function rowsOf(person: string): Promise<SecretRow[]> {
 
 /** The shared count of what needs the person (Passwords, Secrets, Connectors), each thing once: a connector that broke
  *  (also for a key it misses) counts under Connectors; a secret counts when it needs the person itself (its check
- *  failed, or Taskdesk uses it at a level it cannot open) and no broken connector counts it already. */
+ *  failed, Taskdesk uses it at a level it cannot open, or the move found another value for it) and no broken connector counts it already. */
 export async function needsOf(person: string): Promise<{ secrets: number; connectors: number; total: number }> {
   const rows = await rowsOf(person).catch(() => [] as SecretRow[]);
   const broken = new Set((lastLogins(person)?.broken ?? []).filter((b) => b.kind === 'connector').map((b) => b.name));
   // The page's own "Needs you" (same rule as web/secretlist.ts partOf); the shared total counts a connector's key once.
-  const needs = rows.filter((r) => r.missing || r.check?.ok === false || r.serverCannot);
+  const needs = rows.filter((r) => r.missing || r.check?.ok === false || r.serverCannot || r.conflict);
   const onlyHere = needs.filter((r) => !r.usedBy.some((u) => u.kind === 'connector' && u.id && broken.has(u.id))).length;
   return { secrets: needs.length, connectors: broken.size, total: onlyHere + broken.size };
 }
