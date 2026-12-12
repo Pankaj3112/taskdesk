@@ -138,6 +138,27 @@ test('slot script: two slots run two at once; a killed holder frees its slot', {
   assert.equal(d.out.trim(), 'free');
 });
 
+test('slot script: a background child does not keep a released slot (#1770)', { skip: !hasFlock }, async () => {
+  const a = await sh(wrapHeavy('(sleep 30 >/dev/null 2>&1 & echo $!)', 1, 5, SCRIPT));
+  const bg = Number(a.out.trim());
+  assert.ok(Number.isInteger(bg) && bg > 1, a.err || a.out);
+  try {
+    assert.equal(a.code, 0, a.err);
+    process.kill(bg, 0);
+    assert.deepEqual(heavyMarks(), []);
+    const b = await sh(wrapHeavy('echo next', 1, 0, SCRIPT));
+    assert.equal(b.code, 0, b.err);
+    assert.equal(b.out.trim(), 'next');
+    assert.doesNotMatch(b.err, /waits for one/);
+  } finally {
+    try {
+      process.kill(bg);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e;
+    }
+  }
+});
+
 test('slot script: cd and variables of the command stay in the shell (Bash keeps its folder)', { skip: !hasFlock }, async () => {
   const r = await sh(`cd /; ${wrapHeavy('cd /tmp && X=1', 1, 5, SCRIPT)}; pwd; echo "x=$X"`);
   assert.equal(r.out.trim(), '/tmp\nx=1');

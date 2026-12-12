@@ -6,9 +6,10 @@
 #   }; rc=$?; td_heavy_release; (exit $rc)
 #
 # Taskdesk's Bash hook (server/heavy.ts) writes that around a heavy command by itself; an agent never types it.
-# A slot is an flock on <dir>/slot.<n>: held by the shell (and every process it starts, also ones in the background)
-# until td_heavy_release or the shell ends, also when it is killed. While the shell waits it writes wait.<pid>, while
-# it holds a slot run.<pid> (one line: task, since, label), so Taskdesk can show "Waiting for a heavy-job slot".
+# A slot is an flock on <dir>/slot.<n>. td_heavy_release unlocks it even if a background process inherited the
+# descriptor. If the shell exits without releasing it, the lock lasts until the last copy closes.
+# While the shell waits it writes wait.<pid>, while it holds a slot run.<pid> (one line: task, since, label),
+# so Taskdesk can show "Waiting for a heavy-job slot".
 # Several people's Linux users share the folder, so nothing here may follow a file another user planted: the folder
 # is sticky (1777) and root makes the slot files (install-server.sh, tmpfiles.d); a slot file is only opened for
 # reading (flock needs no more) and only when it is a plain file, never a symlink; a marker is written only as a new
@@ -24,7 +25,11 @@ td_heavy_dir=${TASKDESK_HEAVY_DIR:-/run/lock/taskdesk-heavy}
 td_heavy_fd=
 
 td_heavy_release() {
-  if [ -n "$td_heavy_fd" ]; then exec {td_heavy_fd}<&-; fi
+  # A background process can inherit the descriptor. Closing our copy alone would leave the slot locked.
+  if [ -n "$td_heavy_fd" ]; then
+    flock -u "$td_heavy_fd" || true
+    exec {td_heavy_fd}<&-
+  fi
   td_heavy_fd=
   rm -f "$td_heavy_dir/run.$$" "$td_heavy_dir/wait.$$" 2>/dev/null
   return 0
