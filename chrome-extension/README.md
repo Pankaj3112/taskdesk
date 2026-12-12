@@ -59,7 +59,9 @@ connect again.
 
 `pnpm chrome-extension:build` writes `dist/chrome-extension-<version>.zip` with all files at the root and an empty
 `config.js`. It fails when the manifest asks for host permissions or the code uses `eval`, `new Function` or remote
-scripts. Raise `version` in `extension/manifest.json` for every upload.
+scripts. Nobody uploads it by hand: the release train sends it (docs/RELEASING.md, "The Chrome extension"). Raise
+`version` in `extension/manifest.json` in the same pull request as any change to `extension/`; a beta then submits it
+for review and the next stable makes it live.
 
 After the first publish, set the store id (`CHROME_STORE_ID` in `server/chromebridge.ts`, or
 `TASKDESK_CHROME_EXTENSION_ID` on a server): Taskdesk then shows **Add to Chrome** and Connect opens the confirm page

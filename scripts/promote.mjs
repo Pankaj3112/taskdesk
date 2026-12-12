@@ -49,6 +49,7 @@ async function plan() {
   output('android_name', p.android?.versionName)
   output('android_code', p.android?.versionCode)
   output('desktop_tag', p.desktop?.tag)
+  output('chrome_version', p.chrome?.version)
 }
 
 /** A tag with its GitHub release on a commit; skips one that exists already (a re-run is safe). */

@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import {
   betaVersion, buildTags, changelogSection, ciState, compareVersions, hoursSince, isGreen, newestBeta, newestStable, nextBetaNumber,
-  mobilePlatforms, releasePlatformChoice, phoneBuildsFromNotes,
+  mobilePlatforms, releasePlatformChoice, phoneBuildsFromNotes, chromeChoice, newestChromeTag,
   desktopProblem, marketingVersionOf, notesFromCommits, parseReleaseBranch, thanksLines, versionGap, versionLabel, parseVersion, pickBuild, nightlyCi, pickNightly, pickStableBeta, releaseTags, retagAfterStable, unreleasedEntries,
 } from './release-lib.mjs'
 
@@ -202,6 +202,23 @@ export function desktopStateOf(sha, tags) {
 }
 
 /** The changed file names between two commits (GitHub lists up to 300; enough to tell a user-visible change). */
+
+/** The extension's files that count (build-chrome-extension.mjs packs chrome-extension/extension). */
+export const CHROME_DIR = 'chrome-extension/extension/'
+
+/**
+ * The Chrome extension of a promotion (release-lib chromeChoice): { version, zip } when the commit's manifest version
+ * is newer than the newest chrome-v<version> tag, else null (warnings get a line when its files changed anyway).
+ */
+export function chromeOn(sha, tags, to, warnings) {
+  const manifest = fileAt(`${CHROME_DIR}manifest.json`, sha)
+  if (!manifest) return null
+  const last = newestChromeTag(tags)
+  const changed = last ? filesBetween(last.sha, sha).some((f) => f.startsWith(CHROME_DIR)) : true
+  const c = chromeChoice({ manifestVersion: JSON.parse(manifest).version, last, changed, to, warnings })
+  return c ? { ...c, zip: `chrome-extension-${c.version}.zip`, since: last?.name ?? null } : null
+}
+
 export const filesBetween = (base, head) => base ? (gh(`repos/${REPO}/compare/${base}...${head}`, { jq: '.files[]?.filename | tojson' }) ?? []) : ['(no earlier release)']
 
 /**
@@ -320,8 +337,9 @@ export async function planBeta({ commit, branch, olderDesktop = false, platforms
   checkPhoneSelection(builds, phones, version)
   checkDesktop(builds, target.sha, olderDesktop)
   if (builds.desktop && builds.desktop.sha !== target.sha) warnings.push(`older_desktop: the desktop build ${builds.desktop.tag} is from ${builds.desktop.sha.slice(0, 8)}, before this commit.`)
+  const chrome = chromeOn(target.sha, tags, 'beta', warnings)
   return {
-    to: 'beta', platforms, channelPhones: channelPhones(builds, previousNotes), sha: target.sha, subject: target.subject, date: target.date, ci: target.ci, version, tag, prerelease: true,
+    to: 'beta', chrome, platforms, channelPhones: channelPhones(builds, previousNotes), sha: target.sha, subject: target.subject, date: target.date, ci: target.ci, version, tag, prerelease: true,
     ...(rb ? { branch: ref, hotfix: true } : {}),
     since: last?.tag ?? newestStable(scopeNames)?.tag ?? newestStable(names)?.tag ?? null,
     commits, notes: `${notesFromCommits(commits.map((c) => c.subject))}\n\n${thanksLines(commits.map((c) => c.login))}`, ...builds, warnings,
@@ -409,8 +427,9 @@ export async function planStable({ commit, branch, olderDesktop = false } = {}) 
   const retag = re && !re.blocked ? { ...re, ...(await buildsOn(re.sha, tags, [])), channelPhones: phoneBuildsFromNotes(releaseNotes(re.from)), platforms: 'server,desktop' } : null
   if (retag) warnings.push(`Newer betas than ${beta.tag} exist: right after ${tag}, ${retag.from}'s commit ${retag.sha.slice(0, 8)} is tagged again as ${retag.tag}, so beta installs keep the newest code.`)
   if (builds.desktop && builds.desktop.sha !== sha) warnings.push(`older_desktop: the desktop build ${builds.desktop.tag} is from ${builds.desktop.sha.slice(0, 8)}, before this commit.`)
+  const chrome = chromeOn(sha, tags, 'stable', warnings)
   return {
-    to: 'stable', platforms, channelPhones: channelPhones(builds, releaseNotes(stable?.tag)), sha, subject: c?.subject, date: c?.date, version: beta.version, tag, prerelease: false, beta: beta.tag, retag,
+    to: 'stable', chrome, platforms, channelPhones: channelPhones(builds, releaseNotes(stable?.tag)), sha, subject: c?.subject, date: c?.date, version: beta.version, tag, prerelease: false, beta: beta.tag, retag,
     ...(rb ? { branch: ref, hotfix: true } : {}),
     since: stable?.tag ?? null, commits, changelog: entries,
     notes: `${entries.length ? entries.join('\n') : notesFromCommits(commits.map((x) => x.subject))}\n\n${thanksLines(commits.map((x) => x.login))}`, ...builds, warnings,
@@ -432,8 +451,11 @@ export function planText(p, dryRun) {
     : 'Android: channel stays on its current build.')
   out.push(p.desktop ? `Desktop app: ${p.desktop.tag} → the ${p.to} channel (desktop-${p.to})${p.to === 'stable' ? ', the download links and the apt/dnf repositories' : ''}`
     : 'Desktop app: no build on this commit, skipped.')
+  out.push(p.chrome ? `Chrome extension: ${p.chrome.version} → the Chrome Web Store, ${p.to === 'beta' ? 'submitted for review and staged (it goes live with the stable)' : 'published (at once when its beta review passed, else once approved)'}; the file ${p.chrome.zip} on the release`
+    : 'Chrome extension: no new version, the store keeps its current one.')
   if (p.to === 'stable' && p.ios) out.push('Check first: the selected iPhone build passed Public Beta review.')
   if (p.to === 'stable' && p.android) out.push('Check first: the selected Android build is live on open testing.')
+  if (p.to === 'stable' && p.chrome) out.push(`Check first: the Chrome Web Store approved ${p.chrome.version} (Status "Staged" in the developer dashboard), else it goes live only after its review.`)
   if (p.to === 'stable') {
     out.push(p.hotfix
       ? `Then a branch with CHANGELOG "${p.version}" added to ${BRANCH} (leaving ${BRANCH}'s version unchanged), for a pull request.`

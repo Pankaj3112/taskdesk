@@ -73,6 +73,7 @@ jobs:
       android_name: ${{ steps.plan.outputs.android_name }}
       android_code: ${{ steps.plan.outputs.android_code }}
       desktop_tag: ${{ steps.plan.outputs.desktop_tag }}
+      chrome_version: ${{ steps.plan.outputs.chrome_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -267,6 +268,23 @@ jobs:
       channel: ${{ needs.plan.outputs.to }}
       tag: ${{ needs.plan.outputs.desktop_tag }}
       service: ${{ needs.plan.outputs.tag }}
+    secrets: inherit
+
+  # The Chrome extension: only when the commit's manifest version is newer than the last one sent to the store (Plan's
+  # chrome_version; docs/RELEASING.md, "The Chrome extension").
+  chrome:
+    needs: [plan, release]
+    if: ${{ !inputs.dry_run && needs.plan.outputs.chrome_version != '' }}
+    name: Chrome extension
+    permissions:
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/chrome-store.yml
+    with:
+      channel: ${{ needs.plan.outputs.to }}
+      sha: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.chrome_version }}
+      release: ${{ needs.plan.outputs.tag }}
     secrets: inherit
 
   changelog:

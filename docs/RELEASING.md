@@ -178,7 +178,43 @@ gh workflow run promote.yml -f to=stable -f commit=<sha>               # the bet
 - `stable`: only a commit that was a beta. Tags `vX.Y.Z` on the beta's commit with a GitHub release (Latest) whose notes are the CHANGELOG entries that were under "Unreleased" at that commit. If the source beta selected iPhone: the App Store (`scripts/appstore-release.mjs`), which says "not on the App Store yet" and skips until the first App Store release was made by hand. Desktop app: its build goes on the stable channel, and the download links and the apt/dnf repositories get it (`desktop-channel.yml`, below). If the source beta selected Android: Play production; the Play service account may only release to testing tracks unless it was given "Release to production", and the step then says which right is missing. Last, the job pushes a branch `changelog-v<version>` that moves those entries into `## X.Y.Z (date)` and sets `package.json`, `ios/project.yml` and `android/VERSION` to the next minor (never back: after a hotfix `master` is already past it); the agent opens its pull request with `queue:hotfix` (one opened by the workflow would get no CI) and gets it merged right away (no beta can be made until it is in, "Version names").
 - The tag: the workflow's `GITHUB_TOKEN` may not make a tag on a commit whose `.github/workflows` differ from `master`'s (a commit behind `master` after a workflow change). A release token ("Release token" below: the release app's, else the secret `RELEASE_TOKEN`) is used instead (the nightly beta needs one, since it often takes a commit a few merges behind `master`; without one the night skips such a commit); without one the step fails and prints the command that makes the tag with your own `gh` login (`node scripts/promote.mjs release --plan <the run's plan artifact>`). The step skips a tag that exists already, so a re-run is safe.
 - The build tags (`ios-b<build>` from `testflight.yml`, `android-b<versionCode>` from `android-release.yml`; `android-v<versionName>` before #1008) hit the same rule when `master` gets a workflow change during the build. Both then make the tag with the release token. Android tries `GITHUB_TOKEN` first: unlike `GITHUB_TOKEN`, a release token (the app's as well as `RELEASE_TOKEN`) starts workflow runs, and a run of `android-release.yml` started from its tag must not upload again, so that tag is annotated with the marker "android-release: tag of an uploaded build" and the run it starts stops at "Anything new" instead of uploading the build again. A hand-made build tag needs the same marker (the step prints the command); a plain `android-v*` tag still builds and uploads that version.
-- Each platform is a job of its own (service, iPhone in the environment `testflight`, Android in `play`): one failing does not stop the others, but the run ends red. Every job reports in the run's summary. Logic: `scripts/promote.mjs`, `scripts/release-gh.mjs`, the pure rules in `scripts/release-lib.mjs` (tested in `release-lib.test.mjs`).
+- Each platform is a job of its own (service, iPhone in the environment `testflight`, Android in `play`, the Chrome extension in `chrome-web-store`): one failing does not stop the others, but the run ends red. Every job reports in the run's summary. Logic: `scripts/promote.mjs`, `scripts/release-gh.mjs`, the pure rules in `scripts/release-lib.mjs` (tested in `release-lib.test.mjs`).
+
+### The Chrome extension
+
+The Taskdesk extension (`chrome-extension/extension`, the Chrome Web Store item `CHROME_STORE_ID` in
+`server/chromebridge.ts`) rides on the same promotions, with a version line of its own: `version` in its
+`manifest.json` (`1.2.0`, …), not `package.json`'s. A promotion takes it along by itself when the commit's manifest
+version is newer than the last version sent to the store, the newest tag `chrome-v<version>` (`chromeChoice` in
+`release-lib.mjs`); otherwise the store keeps its version and the plan says so. Raise the version in the same pull
+request as the change: when the extension's files changed since that tag and the version did not, a beta warns and
+leaves the extension out, and a stable refuses, so a change never stays behind quietly.
+
+| Channel | Chrome extension |
+| --- | --- |
+| `edge` | none: maintainers load `chrome-extension/extension` unpacked or use Settings › Your Chrome's developer install |
+| `beta` | the package is submitted to the store's review as staged (`STAGED_PUBLISH`): once approved it waits, not live; the file `chrome-extension-<version>.zip` is on the beta's GitHub release for a developer install |
+| `stable` | the approved version goes live at once; one still in review is submitted again to go live once approved; the commit gets the tag `chrome-v<version>` and the file is on the release |
+
+The job (`chrome-store.yml`, called by `promote.yml`; `scripts/chrome-store.mjs`, its rules in `chromeStoreSteps`)
+leaves a running review alone when a later beta carries the same package (same version, same sha256 as a file on an
+earlier release), so nightly betas do not restart it; a changed package of the same unreleased version is sent again.
+A rejected version fails the job with the dashboard to look at. `node scripts/chrome-store.mjs status` (with the same
+environment) prints what is live and what is in review.
+
+Stores review: submit the extension with the beta it should ship with, and before a stable check in the developer
+dashboard that the version is "Staged" (approved). If it was still in review at the stable, it goes live on its own once
+approved; `gh workflow run chrome-store.yml -f channel=stable -f sha=<the stable's commit> -f version=<X.Y.Z>` runs
+the step again by hand. Extensions update in people's Chrome within hours of going live, so keep the extension
+compatible with the server versions still on `beta` and `stable` (it checks what the server offers, as the phone apps
+do).
+
+Sign-in, set once, no key: the GitHub environment `chrome-web-store` with the variables `CWS_WIF_PROVIDER` (a
+Workload Identity provider that trusts this repository's OIDC tokens, the same kind as `PLAY_WIF_PROVIDER`),
+`CWS_SERVICE_ACCOUNT` (a Google service account; the Chrome Web Store API enabled in its project) and
+`CWS_PUBLISHER_ID` (developer dashboard › Publisher › Settings). The service account's email is added in the
+developer dashboard under Account (one service account per publisher). Without these variables a beta still puts the
+file on its release and warns; a stable fails.
 
 ### Release token
 

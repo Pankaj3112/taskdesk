@@ -481,3 +481,59 @@ export function betaDownloadNotes(repo, site = 'https://taskdesk.dev') {
     '- Edge (every merge): no download; switch an install in Settings › Care › Channel.',
   ].join('\n')
 }
+
+/**
+ * The Chrome extension (chrome-extension/extension, docs/RELEASING.md "The Chrome extension") rides on the release
+ * train by itself: a promotion takes it along when the commit's manifest version is newer than the last one sent to
+ * the Chrome Web Store (the tag chrome-v<version> on the commit it came from). Its version counts on its own
+ * (1.2.0, …), not with package.json.
+ */
+export const chromeTagOf = (name) => /^chrome-v(\d+\.\d+\.\d+)$/.exec(name)?.[1] ?? null
+
+/** The newest chrome-v<version> tag among `tags` ({ name, sha }), or null. */
+export function newestChromeTag(tags) {
+  return tags.map((t) => ({ ...t, version: chromeTagOf(t.name) })).filter((t) => t.version)
+    .sort((a, b) => compareVersions(b.version, a.version))[0] ?? null
+}
+
+/**
+ * Whether a promotion takes the extension: { version } to send, or null. `changed` says whether files of the
+ * extension changed since the last sent version's commit. A change without a new manifest version cannot go to the
+ * store (it refuses the same version twice): a beta warns, a stable refuses, so the change is never lost quietly.
+ */
+export function chromeChoice({ manifestVersion, last, changed, to, warnings = [] }) {
+  if (!parseVersion(manifestVersion ?? '')) throw new Error(`The Chrome extension's manifest.json has no version like 1.2.0 (found ${manifestVersion ?? 'none'}).`)
+  if (!last) return { version: manifestVersion }
+  const order = compareVersions(manifestVersion, last.version)
+  if (order > 0) return { version: manifestVersion }
+  if (order < 0) throw new Error(`The Chrome extension's manifest.json says ${manifestVersion}, older than ${last.name}, which went to the Chrome Web Store already.`)
+  if (changed) {
+    const line = `The Chrome extension changed since ${last.name} but chrome-extension/extension/manifest.json still says ${manifestVersion}: raise its version (the Chrome Web Store takes each version once).`
+    if (to === 'stable') throw new Error(`${line} Then make a new beta.`)
+    warnings.push(`${line} It stays out of this beta.`)
+  }
+  return null
+}
+
+/**
+ * What the Chrome Web Store job does (scripts/chrome-store.mjs), from the store's state (fetchStatus):
+ *   beta    upload and submit for review as STAGED_PUBLISH: approved early, it waits there until the stable.
+ *           Skipped when this very package is already submitted (same version, same file), so nightly betas do not
+ *           restart a running review.
+ *   stable  publish: the staged version goes live at once; a version still in review is resubmitted to go live on
+ *           approval; else upload and submit (goes live on approval).
+ * `status`: { published: version|null, submitted: { version, state }|null }. `samePackage`: the package of this
+ * version that was submitted is this one (its sha256 matches the previous beta's file).
+ */
+export function chromeStoreSteps({ channel, version, status, samePackage }) {
+  const sub = status.submitted
+  const subActive = sub && ['PENDING_REVIEW', 'STAGED'].includes(sub.state)
+  if (status.published === version) return { steps: [], note: `${version} is live in the Chrome Web Store already.` }
+  if (sub?.version === version && sub.state === 'REJECTED') throw new Error(`The Chrome Web Store rejected ${version}: see the item's Status in the developer dashboard, fix it, raise the version and make a new beta.`)
+  if (channel === 'beta') {
+    if (sub?.version === version && subActive && samePackage) return { steps: [], note: `${version} is ${sub.state === 'STAGED' ? 'approved and staged' : 'in review'} already with this package.` }
+    return { steps: [...(subActive ? ['cancel'] : []), 'upload', 'publish:STAGED_PUBLISH'], note: `${version} goes to review; once approved it waits (staged) for the stable.` }
+  }
+  if (sub?.version === version && sub.state === 'STAGED') return { steps: ['publish:DEFAULT_PUBLISH'], note: `${version} was approved: it goes live now.` }
+  return { steps: [...(subActive ? ['cancel'] : []), 'upload', 'publish:DEFAULT_PUBLISH'], note: `${version} goes to review and goes live once approved.` }
+}
