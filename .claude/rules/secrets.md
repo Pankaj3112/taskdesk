@@ -9,6 +9,10 @@ paths:
   - "kit/lib/vaultlink.mjs"
   - "server/secrets.test.ts"
   - "kit/test/vaultlink.test.mjs"
+  - "web/Secrets.tsx"
+  - "web/secretlist.ts"
+  - "web/secretlink.tsx"
+  - "web/css/secrets-page.css"
 ---
 
 Secrets (Settings › Secrets, docs/secrets.md): keys for programs and agents are vault items of kind `secret` in the person's vaults "Keys", "Keys (asks you)", "Keys (never for agents)" (`server/pwstore.ts`; levels as for passwords).
@@ -21,3 +25,4 @@ Secrets (Settings › Secrets, docs/secrets.md): keys for programs and agents ar
 - Secrets never reach the phones' vault payloads (`phoneVaultsOf`) or website `itemsOf`.
 - Messenger tokens: `MESSENGER_KEYS` in `server/channels.ts`; `secret.json` keeps the rest.
 - Tests: `server/secrets.test.ts`, `kit/test/vaultlink.test.mjs`; `server/modelready.test.ts` runs the apiKeyHelper through a real kit link.
+- UI: `web/Secrets.tsx` (G K; list logic `web/secretlist.ts`, tested), links back from Connectors and AI models with `SecretLink` (`web/secretlink.tsx`). The shared count is `GET /api/secrets/needs` (`needsOf`: the page's own needs, connectors, a total with a connector's missing key once); a key change and the move refresh the connectors' state first. A model provider's readiness check notes the key's check (`noteSecretCheck`): one result on both pages. Phones: a read-only pointer only.

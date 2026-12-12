@@ -325,6 +325,7 @@ export const DE_LOGINS: Record<string, string> = {
   'Renews itself · renewed {when}': 'Erneuert sich selbst · erneuert {when}',
   'Logged in · renews itself': 'Angemeldet · erneuert sich selbst',
   'missing': 'fehlt',
+  'Key missing': 'Schlüssel fehlt',
   'works': 'funktioniert',
   'FAILED': 'FEHLGESCHLAGEN',
   'Uses a key': 'Nutzt einen Schlüssel',

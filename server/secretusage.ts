@@ -2,12 +2,12 @@
 // connectors (their keys, the kit), AI model providers (providers.json `key`), voice (the cloud service picked in
 // Settings › Voice), messengers (channels.ts MESSENGER_KEYS) and agents' keys (AGENT_<AGENT>_<VAR>). A secret nothing
 // names is "Agents and scripts" (used with `taskdesk secret get`). `to` is the Settings section that uses it.
-import { isMultiplayer } from './people.ts';
+import { getPerson, isMultiplayer } from './people.ts';
 import { listProviders } from './providers.ts';
 import { CLOUD_LABELS, KEY_NAMES } from './speech/cloud.ts';
 import { speechPrefs } from './speech/prefs.ts';
 import { MESSENGER_KEYS } from './channels.ts';
-import { lastLogins } from './logins.ts';
+import { lastLogins, refreshLogins } from './logins.ts';
 
 export type UsedBy = { kind: 'connector' | 'provider' | 'voice' | 'messenger' | 'agent'; label: string; to: string; id?: string };
 const MESSENGER_LABELS: Record<string, string> = { telegram: 'Telegram', discord: 'Discord', slack: 'Slack', email: 'Email' };
@@ -15,7 +15,13 @@ const MESSENGER_LABELS: Record<string, string> = { telegram: 'Telegram', discord
 /** Which connector uses which key (`service/name`): the person's from the last Connectors read on a shared server,
  *  else the kit's own list on this computer. */
 export async function connectorKeys(person: string): Promise<{ name: string; keys: string[] }[]> {
-  if (isMultiplayer()) return (lastLogins(person)?.connectors ?? []).map((c) => ({ name: c.name, keys: c.keys ?? [] }));
+  if (isMultiplayer()) {
+    // Nothing read yet since the start (the first check runs a minute later): read once now, quietly.
+    let l = lastLogins(person);
+    const p = l ? null : getPerson(person);
+    if (p) l = await refreshLogins(p, { notify: false }).catch(() => undefined);
+    return (l?.connectors ?? []).map((c) => ({ name: c.name, keys: c.keys ?? [] }));
+  }
   try {
     const file = '../kit/lib/connectors.mjs';
     const kit = (await import(file)) as { loadConnectors: () => Record<string, unknown>; secretsOf: (c: unknown) => string[] };

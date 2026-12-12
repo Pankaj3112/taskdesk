@@ -42,7 +42,7 @@ sealed class Pending(val id: String, val taskId: String?) {
     }
     val title: String get() = when (this) {
         is Mac -> tr("Your computer?")
-        is Login -> when (g.kind) { "change" -> tr("Change in 1Password?"); "card" -> tr("Pay on {sites}?", "sites" to g.sites.joinToString(", ")); else -> tr("Login for {sites}?", "sites" to g.sites.joinToString(", ")) }
+        is Login -> when (g.kind) { "change" -> tr("Change in 1Password?"); "card" -> tr("Pay on {sites}?", "sites" to g.sites.joinToString(", ")); "secret" -> tr("Use {sites}?", "sites" to g.sites.joinToString(", ")); else -> tr("Login for {sites}?", "sites" to g.sites.joinToString(", ")) }
         is Connector -> tr("Protected account?")
         is Sms -> tr("SMS code for {site}?", "site" to r.site)
     }

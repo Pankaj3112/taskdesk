@@ -1,10 +1,10 @@
-// ⇧L (multiplayer): Connectors, my logins and keys on the server, from any device, grouped by how each connector signs
-// in (the same groups and words as the iPhone's Settings → Connectors). Every connector with its state (a login that broke,
-// e.g. a renewal the service refused, shows here with the service's reason) and every stored key by service and
-// name, when it was stored and its last check. Never a value: "Replace" sends a new one straight into my key store.
-// "Sign in again" opens the provider's sign-in; it comes back to /oauth/cb/… and then to /?connectorLogin=….
-// The one connector page (as on the iPhone): also search and add a connector (/), remove one (× twice), add a key by
-// name (Y), delete one of my own keys. The other keys fold by service; a group with a broken key opens by itself.
+// ⇧L (multiplayer): Connectors, my logins on the server, from any device, listed by state (Direction 1 of
+// Settings › Passwords and Secrets): what needs me on top, then every connector that works, by name; each row names its
+// access (a sign-in, or the key it uses as a link to Settings › Secrets with that key's level). Protected connectors keep
+// their own group (the phone holds their sign-in). A login that broke shows the service's reason; "Sign in again" opens
+// the provider's sign-in, which comes back to /oauth/cb/… and then to /?connectorLogin=…; a missing key is added right in
+// the row (Add key). Keys themselves live on Settings › Secrets (docs/secrets.md). Also search and add a connector (/),
+// remove one (× twice).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type KitSearchHit, type LoginConnector, type LoginGroup, type LoginSecret, type LoginsPage } from './api.ts';
 import { ago } from './md.tsx';
@@ -16,17 +16,13 @@ import { CATALOG, byAgent, connectedAs, newName as addedName, type CatalogEntry 
 import { isTyping, inOverlay } from './typing.ts';
 import { Notice, Dot, Badge, Button, IconButton, Kbd, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 import { t, uiLocale, useT } from './i18n.ts';
+import { SecretLink } from './secretlink.tsx';
 
 const STATE_TEXT: Record<LoginConnector['state'], string> = { ok: 'OK', error: 'Sign-in broken', expired: 'Sign-in expired', 'needs-login': 'Not signed in' };
 const label = (s: Pick<LoginSecret, 'service' | 'name'>) => (s.service === 'taskdesk' ? s.name : `${s.service} / ${s.name}`);
 const keyOf = (s: Pick<LoginSecret, 'service' | 'name'>) => `${s.service}/${s.name}`;
 const when = (iso?: string) => (iso ? ago(Date.parse(iso)) : '');
-/** My own key store (the kit's): keys I can add and delete here by name. */
-const OWN = 'taskdesk';
-const GATEWAY_KEY = 'TASKDESK_KIT_GATEWAY_TOKEN';
-const serviceTitle = (service: string) => (service === OWN ? t('Your keys') : service);
 
 /** The groups in their order, each with one line of what it is (the iPhone says the same). */
 const GROUPS: { id: LoginGroup; title: string; about: string }[] = [
@@ -36,6 +32,9 @@ const GROUPS: { id: LoginGroup; title: string; about: string }[] = [
   { id: 'protected', title: 'Protected', about: 'Private accounts. Their sign-in stays on your phone; every task asks you there first, with your fingerprint or face (phone app: Settings → Protected).' }, // i18n-ignore: translated at render
   { id: 'server', title: 'Without sign-in', about: 'Run on the server and need no login.' }, // i18n-ignore: translated at render
 ];
+/** How a connector gets in, in the row (Settings › Connectors lists by state; the access names the way in). */
+const ACCESS: Record<LoginGroup, string> = { login: 'Sign-in', key: 'Key', account: 'Account sign-in', protected: 'Protected · your phone', server: 'No sign-in' }; // i18n-ignore: translated at render
+const LEVEL_TEXT: Record<string, string> = { free: 'Fills at once', approval: 'Asks you', never: 'Never for agents' }; // i18n-ignore: translated at render
 const groupOf = (c: LoginConnector): LoginGroup => c.group ?? (c.kind === 'login' ? 'login' : c.kind === 'key' ? 'key' : 'server');
 const keyName = (id: string) => id.replace(/^taskdesk\//, '');
 /** A key a connector needs that is not stored yet: Replace stores it under that name. */
@@ -57,9 +56,12 @@ function connectorSub(c: LoginConnector, secrets: LoginSecret[]): string {
       return (c.keys ?? []).length
         ? (c.keys ?? [])
             .map((k) => {
+              // The row's key link names the key already: one key, only its state; several, each with its name.
+              const one = (c.keys ?? []).length === 1;
               const s = secrets.find((x) => keyOf(x) === k);
-              if (!s) return `${keyName(k)}: ${t('missing')}`;
-              return s.check && s.check.ok !== null ? `${keyName(k)} · ${s.check.ok ? t('works') : t('FAILED')} ${when(s.check.at)}` : keyName(k);
+              if (!s) return one ? t('Key missing') : `${keyName(k)}: ${t('missing')}`;
+              const state = s.check && s.check.ok !== null ? `${s.check.ok ? t('works') : t('FAILED')} ${when(s.check.at)}` : '';
+              return one ? (state ? state.charAt(0).toUpperCase() + state.slice(1) : t('Not checked yet')) : state ? `${keyName(k)} · ${state}` : keyName(k);
             })
             .join(', ')
         : t('Uses a key');
@@ -156,16 +158,12 @@ export function Logins({
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<KitSearchHit[] | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
-  const [open, setOpen] = useState<Set<string>>(new Set());
-  const [newName, setNewName] = useState('');
-  const [newValue, setNewValue] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const [keyAsk, setKeyAsk] = useState<(KeyAsk & { name: string }) | null>(null);
   const [rowNote, setRowNote] = useState<RowNote | null>(null);
   const [googleGuide, setGoogleGuide] = useState(false);
   const [googleClientId, setGoogleClientId] = useState('');
   const [copiedBundle, setCopiedBundle] = useState(false);
-  const newRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => {
     setError('');
@@ -259,26 +257,6 @@ export function Logins({
       await api.kitRemove(name);
       setData(await api.logins());
       setNote({ ok: true, text: tr('{name} removed.', { name }) });
-    });
-  };
-  const deleteKey = (s: LoginSecret) => {
-    const id = `key:${keyOf(s)}`;
-    setRemoving(null);
-    void run(id, async () => {
-      await api.deleteKey(s.name);
-      setData(await api.logins());
-      setNote({ ok: true, text: tr('{name} deleted.', { name: s.name }) });
-    });
-  };
-  const saveNew = () => {
-    const name = newName.trim();
-    if (!name || !newValue) return;
-    void run('new', async () => {
-      await api.setKey(name, newValue);
-      setNewName('');
-      setNewValue('');
-      setData(await api.logins());
-      setNote({ ok: true, text: tr('{name} saved. Connectors that waited for it are set up now.', { name }) });
     });
   };
   const saveVaultGoogle = (clientId: string | null) =>
@@ -427,13 +405,6 @@ export function Logins({
               : tr('it starts');
       setNote({ ok, text: `${c.name}: ${what}.` });
     });
-  const checkSecret = (s: LoginSecret) =>
-    run(`check:${keyOf(s)}`, () =>
-      api.checkLogin({ service: s.service, name: s.name }).then((r) => {
-        setData(r);
-        setNote({ ok: r.result.ok !== false, text: `${label(s)}: ${r.result.detail || (r.result.ok ? tr('works') : tr('no check known'))}` });
-      }),
-    );
   const replace = (s: LoginSecret) => {
     if (!value) return;
     void run(`replace:${keyOf(s)}`, () =>
@@ -467,7 +438,6 @@ export function Logins({
       const key = (fn: () => void) => (e.preventDefault(), e.stopImmediatePropagation(), fn());
       if (e.key === 'r') key(load);
       else if (e.key === '/') key(() => searchRef.current?.focus());
-      else if (e.key === 'y') key(() => newRef.current?.focus());
       else if (e.key === 'f' && onFolders) key(onFolders);
     };
     window.addEventListener('keydown', on, true);
@@ -479,20 +449,7 @@ export function Logins({
   const brokenNames = new Set((data?.broken ?? []).filter((b) => b.kind === 'connector').map((b) => b.name));
   const needsRows = (data?.connectors ?? []).filter((c) => brokenNames.has(c.name) || (c.keys ?? []).some((k) => brokenSecrets.has(k)));
   const needsYou = new Set(needsRows.map((c) => c.name));
-  // Failed keys no connector row shows (a connector's own key is fixed in its row).
-  const brokenKeys = (data?.secrets ?? []).filter((x) => brokenSecrets.has(keyOf(x)) && !needsRows.some((c) => c.keys?.includes(keyOf(x))));
-  // Keys an "API keys" connector shows already are not listed again.
-  const shownKeys = new Set((data?.connectors ?? []).filter((c) => groupOf(c) === 'key').flatMap((c) => c.keys ?? []));
-  const otherKeys = (data?.secrets ?? []).filter((s) => !shownKeys.has(keyOf(s)) && !brokenKeys.includes(s));
-  // By service, my own keys first, then A–Z; each group folds, one with a broken key is open.
-  const services = [...new Set(otherKeys.map((s) => s.service))].sort((a, b) => Number(b === OWN) - Number(a === OWN) || a.localeCompare(b));
-  const isOpen = (svc: string, bad: number) => open.has(svc) !== (bad > 0);
-  const toggle = (svc: string) => setOpen((o) => {
-    const n = new Set(o);
-    if (n.has(svc)) n.delete(svc);
-    else n.add(svc);
-    return n;
-  });
+  // A failed key no connector uses needs you on Settings › Secrets, not here (docs/secrets.md).
   const keyForm = (s: LoginSecret) => (
     <div className="mrow-form team-keyform">
       <Input
@@ -547,9 +504,24 @@ export function Logins({
       <div className="mrow" key={c.name}>
         <div className="mrow-main">
           <Dot tone={g.id === 'protected' ? 'ok' : bad ? 'bad' : 'ok'} />
-          <span className="mrow-name">{c.name}</span>
+          <span className="mrow-name" title={c.name}>{CATALOG.find((e) => e.id === c.name)?.title ?? c.name}</span>
           {c.state !== 'ok' && <Badge tone="bad">{tr(STATE_TEXT[c.state])}</Badge>}
-          <span className="mrow-usage logins-desc" title={c.error ?? sub}>
+          <span className="logins-access" data-tip={tr(GROUPS.find((x) => x.id === g.id)?.about ?? '')}>
+            {g.id === 'key' && keys.length ? (
+              keys.map((k) => {
+                const lv = page.secrets.find((x) => keyOf(x) === k)?.level;
+                return (
+                  <span key={k} className="logins-key-link">
+                    <SecretLink name={keyName(k)} service={k.split('/')[0]} />
+                    {lv && <span className="muted small">{tr(LEVEL_TEXT[lv] ?? lv)}</span>}
+                  </span>
+                );
+              })
+            ) : (
+              <span className="muted small">{tr(ACCESS[g.id])}</span>
+            )}
+          </span>
+          <span className={`mrow-usage logins-desc ${bad ? 'bad' : ''}`} title={c.error ?? sub}>
             {busy === `check:${c.name}` ? <span className="td-shimmer-text">{tr('Checking…')}</span> : sub}
           </span>
           {!formFor && fix}
@@ -611,46 +583,13 @@ export function Logins({
         </Notice>
       )}
       {busy === 'search' && <div className="mrow muted">{tr('Searching all connectors…')}</div>}
-      {data?.available && (needsRows.length > 0 || brokenKeys.length > 0) && (
+      {data?.available && needsRows.length > 0 && (
         <div className="mgroup logins-needs" aria-label={tr('Needs you')}>
           <div className="mgroup-head" data-tip={tr("What does not work now: the sidebar's “A connector needs you” means these")}>
             {tr('Needs you')}
           </div>
           {needsRows.map((c) => connectorRow(data, c))}
-          {brokenKeys.map((s) => {
-            const k = keyOf(s);
-            return (
-              <div className="mrow" key={k}>
-                <div className="mrow-main">
-                  <Dot tone="bad" />
-                  <span className="mrow-name mono">{label(s)}</span>
-                  <span className="mrow-usage logins-desc" title={s.check?.detail ?? secretSub(s)}>
-                    {secretSub(s)}
-                  </span>
-                  {replacing !== k && (
-                    <Button variant="primary" size="sm" disabled={!!busy} onClick={() => (setReplacing(k), setValue(''))}>
-                      {tr('Replace')}
-                    </Button>
-                  )}
-                </div>
-                {replacing === k && keyForm(s)}
-              </div>
-            );
-          })}
         </div>
-      )}
-      {data?.available && (
-        <ConnectorCatalog
-          onSearchAll={searchAll}
-          searchRef={searchRef}
-          connected={data.connectors.filter((c) => !waitsForSignIn(c)).map((c) => c.name)}
-          busy={busy && !busy.includes(':') && busy !== 'search' && busy !== 'new' ? busy : null}
-          onConnect={(e) => void connect(e)}
-          keyAsk={keyAsk}
-          onKey={saveCatalogKey}
-          onKeyCancel={() => setKeyAsk(null)}
-          rowNote={rowNote}
-        />
       )}
       {data && !data.available && (
         <div className="mgroup">
@@ -670,8 +609,19 @@ export function Logins({
               </div>
             </div>
           )}
+          {data && data.connectors.some((c) => groupOf(c) !== 'protected' && !needsYou.has(c.name)) && (
+            <div className="mgroup" aria-label={tr('Connected')}>
+              <div className="mgroup-head" data-tip={tr('Every connector that works now, by name; each row says how it gets in')}>
+                {tr('Connected')}
+              </div>
+              {data.connectors
+                .filter((c) => groupOf(c) !== 'protected' && !needsYou.has(c.name))
+                .sort((a, b) => a.name.localeCompare(b.name))
+                .map((c) => connectorRow(data, c))}
+            </div>
+          )}
           {data &&
-            GROUPS.map((g) => {
+            GROUPS.filter((g) => g.id === 'protected').map((g) => {
               const rows = data.connectors.filter((c) => groupOf(c) === g.id && !needsYou.has(c.name));
               const vc = g.id === 'protected' ? data.vaultClients : undefined;
               const needGoogleClient = !!vc && !vc.google.configured && vc.google.source !== 'off';
@@ -828,89 +778,34 @@ export function Logins({
             })}
 
           <div className="mgroup">
-            <div className="mgroup-head" data-tip={tr("Keys your agents use in scripts and deploys, not through a connector. They read one from Taskdesk's key store on the server by its name. Only names show; a new value goes straight into that key store")}>
-              {tr('Other keys')}
-            </div>
-            {!data && !error && (
-              <div className="mrow">
-                <SkeletonRows rows={2} meta={false} label={tr('Loading…')} />
+            <div className="mrow">
+              <div className="mrow-main">
+                <span className="mrow-name">{tr('Keys and tokens')}</span>
+                <span className="mrow-usage logins-desc" title={tr('Every key, also the ones agents use in scripts, is on Settings › Secrets: its level, what uses it, its check.')}>{tr('Every key, with its level and what uses it')}</span>
+                <span className="mrow-fill" />
+                <SecretLink label={tr('Open Secrets')} />
               </div>
-            )}
-            {data && otherKeys.length === 0 && <div className="mrow muted">{tr('No other keys stored.')}</div>}
-            {services.map((svc) => {
-              const rows = otherKeys.filter((s) => s.service === svc);
-              const bad = rows.filter((s) => brokenSecrets.has(keyOf(s))).length;
-              const shown = isOpen(svc, bad);
-              return (
-                <Collapsible key={svc} className="mrow logins-group" open={shown} onOpenChange={() => toggle(svc)}>
-                  <CollapsibleTrigger className="mrow-main logins-group-head">
-                    <span className={`logins-caret${shown ? ' open' : ''}`}>
-                      <I.chevron />
-                    </span>
-                    <span className={`mrow-name${svc === OWN ? '' : ' mono'}`}>{serviceTitle(svc)}</span>
-                    {bad > 0 && <Badge tone="bad">{tr('{n} failed', { n: bad })}</Badge>}
-                    <span className="mrow-fill" />
-                    <span className="mrow-usage">{rows.length}</span>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                  {rows.map((s) => {
-                      const k = keyOf(s);
-                      const failed = brokenSecrets.has(k);
-                      const mine = s.service === OWN && s.name !== GATEWAY_KEY;
-                      const items: Item[] =
-                        s.name === GATEWAY_KEY
-                          ? []
-                          : [
-                              ...(s.checkable !== false ? [{ label: tr('Check'), run: () => void checkSecret(s) }] : []),
-                              { label: tr('Replace'), run: () => (setReplacing(k), setValue('')) },
-                              ...(mine ? [{ label: tr('Delete'), danger: true, confirm: tr('Click again to delete'), run: () => deleteKey(s) }] : []),
-                            ];
-                      const sub = s.name === GATEWAY_KEY ? tr('The key your computer uses to reach your connectors on the server · set up from your computer') : secretSub(s);
-                      return (
-                        <div className="logins-key" key={k}>
-                          <div className="mrow-main">
-                            <Dot tone={failed ? 'bad' : s.check?.ok === true ? 'ok' : 'wait'} />
-                            <span className="mrow-name mono">{s.name}</span>
-                            <span className="mrow-usage logins-desc" title={s.check?.detail ?? sub}>
-                              {busy === `check:${k}` ? <span className="td-shimmer-text">{tr('Checking…')}</span> : sub}
-                            </span>
-                            {failed && replacing !== k && (
-                              <Button variant="primary" size="sm" disabled={!!busy} onClick={() => (setReplacing(k), setValue(''))}>
-                                {tr('Replace')}
-                              </Button>
-                            )}
-                            <RowMenu label={s.name} items={items} />
-                          </div>
-                          {replacing === k && keyForm(s)}
-                        </div>
-                      );
-                    })}
-                  </CollapsibleContent>
-                </Collapsible>
-              );
-            })}
-            <div className="mrow team-keyform logins-new">
-              <Input
-                ref={newRef}
-                value={newName}
-                onChange={(e) => setNewName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))}
-                placeholder="NEW_KEY_NAME" // i18n-ignore
-                spellCheck={false}
-                aria-label={tr('Name of a new key')}
-                data-tip={tr('Add a key · Y')}
-              />
-              <Input type="password" value={newValue} onChange={(e) => setNewValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), saveNew())} placeholder={tr('Value')} autoComplete="off" aria-label={tr('Value of the new key')} />
-              <Button busy={busy === 'new'} size="sm" disabled={!newName.trim() || !newValue || !!busy} onClick={saveNew}>
-                {busy === 'new' ? tr('Saving…') : tr('Add key')} <Kbd>↵</Kbd>
-              </Button>
             </div>
           </div>
         </>
       )}
+      {/* Add a connector: below what is connected (the list by state first). */}
+      {data?.available && (
+        <ConnectorCatalog
+          onSearchAll={searchAll}
+          searchRef={searchRef}
+          connected={data.connectors.filter((c) => !waitsForSignIn(c)).map((c) => c.name)}
+          busy={busy && !busy.includes(':') && busy !== 'search' && busy !== 'new' ? busy : null}
+          onConnect={(e) => void connect(e)}
+          keyAsk={keyAsk}
+          onKey={saveCatalogKey}
+          onKeyCancel={() => setKeyAsk(null)}
+          rowNote={rowNote}
+        />
+      )}
       <div className="dialog-bar">
         <span className="composer-hint">
           <span className="hint-item"><Kbd>/</Kbd> {tr('search')}</span>
-          <span className="hint-item"><Kbd>Y</Kbd> {tr('key')}</span>
           <span className="hint-item"><Kbd>R</Kbd> {tr('refresh')}</span>
           {onFolders && <span className="hint-item"><Kbd>F</Kbd> {tr('per folder')}</span>}
         </span>

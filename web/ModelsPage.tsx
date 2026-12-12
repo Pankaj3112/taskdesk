@@ -17,6 +17,7 @@ import { OrderChoice, TopLabel, useSubscriptionOrder } from './SubscriptionOrder
 import { SubChips } from './SubChips.tsx';
 import { roomOf } from './suborder.ts';
 import { KIND_INFO, OneBar, claudeWins, resetText } from './dialogs.tsx';
+import { SecretLink } from './secretlink.tsx';
 import { ProviderCard } from './ProviderCard.tsx';
 import { ProviderWizard } from './ProviderWizard.tsx';
 import { mergeProvider } from './providerwizard.ts';
@@ -543,6 +544,11 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         bars={p.ready ? <OneBar wins={providerWins(p.usage)} /> : undefined}
         items={items}
       >
+        {p.key && p.kind !== 'claude' && (
+          <div className="pcard-secret">
+            <SecretLink name={p.key} />
+          </div>
+        )}
         {p.accountGrants?.filter((g) => g.source !== me || sharing === p.id || (p.accountGrants?.length ?? 0) > 1).map((g) => {
           const showMeta = g.source !== me || (p.accountGrants?.length ?? 0) > 1;
           return (

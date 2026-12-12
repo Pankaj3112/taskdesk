@@ -22,6 +22,7 @@ import { Label } from './components/ui/label.tsx';
 import { has, helpRowShown, serverCaps, type Caps } from './caps.ts';
 import { NO_PROVIDER, VENDORS, byVendor, providerLimit, providerWins, vendorOf, vendorOrder, type Win } from './vendors.ts';
 import { rowMenuOpen, type Item } from './RowMenu.tsx';
+import { SecretLink } from './secretlink.tsx';
 import { ProviderCard, type KeyHint } from './ProviderCard.tsx';
 import { SetTitle } from './Settings.tsx';
 import { SubscriptionOrder, type OrderHandle } from './SubscriptionOrder.tsx';
@@ -64,6 +65,8 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['G F   or   ⌘5', 'Scheduled: tasks that repeat'],
     ['G D', 'Design system: tokens and shared parts'],
     ['G L', 'Load: is this machine big enough?'],
+    ['G P', 'Passwords: website logins of your vaults'],
+    ['G K', 'Secrets: keys and tokens for agents, connectors and models'],
     ['⇧⌘E', 'New scheduled task (on New task: Repeat)'],
     ['J / K   or   ↓ / ↑', 'Next / previous task'],
     ['#Inbox', ''],
@@ -929,7 +932,7 @@ export function AccountSwitch({
                     </>
                   }
                   sub={[p.email, sub].filter(Boolean).join(' · ')}
-                  note={removing === p.id ? tr('Press ⌫ again to remove this provider (the key stays in {where}).', { where: isServerMode() ? '/etc/taskdesk/env' : tr('the Keychain') }) : !p.ready && checkingIds.includes(p.id) ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? serverText(p.status) : undefined}
+                  note={removing === p.id ? tr('Press ⌫ again to remove this provider (its key stays on Settings › Secrets).') : !p.ready && checkingIds.includes(p.id) ? <Shimmer>{tr('Sign-in complete. Checking your connection…')}</Shimmer> : !p.ready ? serverText(p.status) : undefined}
                   noteBad={!p.ready && !checkingIds.includes(p.id)}
                   bars={removing !== p.id && <WinBars wins={wins} />}
                   keys={[
@@ -940,6 +943,11 @@ export function AccountSwitch({
                   ]}
                   items={items}
                 >
+                  {p.key && p.kind !== 'claude' && (
+                    <div className="pcard-secret">
+                      <SecretLink name={p.key} />
+                    </div>
+                  )}
                   {emailFor === p.id && <ProviderEmailForm provider={p} onClose={() => setEmailFor(null)} onSaved={loadProviders} />}
                 </ProviderCard>
               );

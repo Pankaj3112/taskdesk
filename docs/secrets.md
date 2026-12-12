@@ -18,6 +18,28 @@ The levels are the same as for passwords. A secret moves to "Asks you" or "Never
 
 Secrets never go to the phones' website vault payloads (`phoneVaultsOf`) and never into AutoFill.
 
+## The page
+
+Settings › Secrets (G K, `web/Secrets.tsx`, list logic in `web/secretlist.ts`) is a list sorted by what needs the
+person: "Needs you" (no value yet, a failed check, a level Taskdesk itself cannot read), "In use" (something uses it),
+"Agents and scripts" (only scripts and agents). Filter with / or f, move with j/k, N for a new secret. The open
+secret's detail sits beside the list on a wide screen and under its row on a narrow one: the value masked (Show and
+Copy only at "Fills at once", V), the level, "Used by" (each a link to its page), the check (C), the last use, the
+name for scripts with the command that reads it, Replace (R) and Delete (two clicks).
+
+Other pages link back with `SecretLink` (`web/secretlink.tsx`): each key connector on Connectors names its key and
+level ("Key LINEAR_API_KEY ›"), each AI-models provider card with a key names it, and a model provider's own readiness
+check (OpenRouter) is kept as the key's check (`noteSecretCheck`), so both pages say the same.
+
+Connectors (`web/Logins.tsx`) lists by state: Needs you (with the one fix in the row, "Add key" for a missing key),
+Connected, Protected, then the catalog to add one. A failed key no connector uses needs the person on Secrets, not
+there.
+
+One count for the sidebar notice and the settings badges (`GET /api/secrets/needs`): `secrets` is the Secrets page's
+own "Needs you", `connectors` the broken connectors, `total` both with a connector's missing key counted once. A key
+change and the move read the connectors' state again first (`refreshLogins`), so the count follows at once. The
+phones show a pointer to Settings › Secrets on their Passwords page (read only).
+
 ## One way to read a key
 
 Every reader goes through one function, which knows the levels:
@@ -65,4 +87,4 @@ The old copies are read only from then on: nothing writes or deletes them, and a
 
 ## Tests
 
-`server/secrets.test.ts` (storage, sealing, levels and approvals, the kit API, the move: idempotent and partly failing, messengers, "Used by", the date) and `kit/test/vaultlink.test.mjs` (the kit's reading paths: vault first, the old copy, deleted keys, refusals, Taskdesk not answering, the link).
+`web/secretlist.test.ts` (the list's parts, order and filter), `server/secrets.test.ts` (storage, sealing, levels and approvals, the kit API, the move: idempotent and partly failing, messengers, "Used by", the date) and `kit/test/vaultlink.test.mjs` (the kit's reading paths: vault first, the old copy, deleted keys, refusals, Taskdesk not answering, the link).

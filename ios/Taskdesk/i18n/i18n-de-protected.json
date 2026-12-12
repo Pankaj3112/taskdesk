@@ -157,6 +157,8 @@
   "Change in 1Password?": "Änderung in 1Password?",
   "Pay on {sites}?": "Auf {sites} bezahlen?",
   "Login for {sites}?": "Login für {sites}?",
+  "Use {sites}?": "{sites} nutzen?",
+  "Keys and tokens for agents, connectors and models are on Settings › Secrets in Taskdesk on your computer or the web. Keys that ask you are approved here.": "Schlüssel und Tokens für Agenten, Connectoren und Modelle sind unter Einstellungen › Secrets in Taskdesk auf deinem Computer oder im Web. Schlüssel, die dich fragen, bestätigst du hier.",
   "Protected account?": "Geschütztes Konto?",
   "SMS code for {site}?": "SMS-Code für {site}?",
   "This account is not set up on this phone.": "Dieses Konto ist auf diesem Handy nicht eingerichtet.",

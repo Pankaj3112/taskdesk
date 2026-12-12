@@ -24,7 +24,7 @@ import { providerShares, type ProviderAccountGrant } from './providersharing.ts'
 import { Acp, AGY_SYSTEM, NOT_SIGNED_IN, agyBin, agyLoginArgs, googleModels, googleUsage, isGoogleModel, parseModels, parseUsage, rejectPermission, type UsageWindow } from './antigravity.ts';
 import { deleteProviderKey } from './tokenstore.ts';
 import { deleteSecret } from '../kit/lib/secrets.mjs';
-import { putSecret, pw, removeSecret, secretKnown, serverSecret } from './secrets.ts';
+import { noteSecretCheck, putSecret, pw, removeSecret, secretKnown, serverSecret } from './secrets.ts';
 import { accountLoginCommand, activeAccount, accountOf as claudeAccountOf, claudeConfigured } from './accounts.ts';
 import { agentEnvOf, agentKeyNames, agentStoreKey, loginMethodsOf, type LoginMethod, type MethodCommands } from './loginmethods.ts';
 import { tierModels, type TierModel } from './fallback.ts';
@@ -1247,6 +1247,7 @@ export async function providerStatus(p: Provider, person?: string | null): Promi
       const j = (await getJson('https://openrouter.ai/api/v1/key', { Authorization: `Bearer ${key}` })) as { data?: { limit?: number | null; limit_remaining?: number | null; limit_reset?: string | null; usage?: number } };
       const left = j.data?.limit_remaining;
       const usage = parseOpenRouterUsage(j.data);
+      if (!keySharedFrom && p.key) noteSecretCheck(perPerson() ? person ?? '' : '', p.key, 'taskdesk', { ok: true, detail: 'OpenRouter accepted it' });
       return {
         ...base,
         ...(keySharedFrom ? { sharedFrom: keySharedFrom } : {}),
@@ -1255,7 +1256,10 @@ export async function providerStatus(p: Provider, person?: string | null): Promi
         ...(usage.length ? { usage } : {}),
       };
     } catch (e) {
-      return { ...base, ready: false, status: `Key does not work (${(e as Error).message})` };
+      // Refused (401/403): the key's check on Settings › Secrets says so too; a network error says nothing about it.
+      const msg = (e as Error).message;
+      if (!keySharedFrom && p.key && /\b40[13]\b/.test(msg)) noteSecretCheck(perPerson() ? person ?? '' : '', p.key, 'taskdesk', { ok: false, detail: `OpenRouter refused it (${msg})` });
+      return { ...base, ready: false, status: `Key does not work (${msg})` };
     }
   }
   if (p.kind === 'codex') {

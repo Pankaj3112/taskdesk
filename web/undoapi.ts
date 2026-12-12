@@ -160,6 +160,11 @@ export const UNDO_TABLE: Record<string, Entry> = {
   passwordImport: { what: () => t("Imported passwords"), why: () => t("Delete them in Passwords.") },
   passwordCopy: { what: () => t("Copied a vault"), why: () => t("Delete the copy in Passwords.") },
   passwordStopSync: { what: () => t("Stopped a vault's sync"), why: () => t("Copy it in again to sync.") },
+  // Settings › Secrets (docs/secrets.md): a key went to the server; a level is a security setting.
+  secretSet: { what: () => t("Saved a key"), why: SECRET },
+  secretLevel: { what: () => t("Changed a key's level"), why: SECURITY },
+  secretDelete: { what: () => t("Deleted a key"), why: () => t("It is in its vault's archive; store it again on Settings › Secrets.") },
+  secretTitle: { what: () => t("Renamed a key"), why: () => t("Rename it again on Settings › Secrets.") },
   // Your computer and the phone
   macPairing: { what: () => t("Paired a computer"), why: SECURITY },
   macUnpair: { what: () => t("Unpaired a computer"), why: SECURITY },
@@ -283,6 +288,8 @@ export const NO_STEP = [
   "importSessions",
   // Add a person (Settings › People): makes a Linux user on the server; a person is removed by an admin on the server, not by Undo.
   "addPerson",
+  // Settings › Secrets: showing a value and checking a key change nothing.
+  "secretReveal", "secretCheck",
 ];
 
 /** Wraps every listed call of the api so that it records its step at the click (dropped again when the call fails). */

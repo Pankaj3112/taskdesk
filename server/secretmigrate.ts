@@ -90,6 +90,8 @@ export async function moveKeys(person: string, opts: { port: number; kit?: { jso
     }
     const st = tally(results, prev);
     saveState(person, st);
+    // Moved keys change what the connectors' state says (a key that was missing): read it again (the shared count).
+    if (st.added && opts.who && !opts.kit) void import('./logins.ts').then((m) => m.refreshLogins(opts.who!, { notify: false })).catch(() => null);
     if (st.added || st.failed.length) console.log(`[secrets] ${person || 'single'}: moved ${st.added} key(s) into the vaults${st.failed.length ? `, ${st.failed.length} failed (next start tries again)` : ''}`);
     return st;
   } catch (e) {

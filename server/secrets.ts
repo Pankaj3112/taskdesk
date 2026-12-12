@@ -256,6 +256,13 @@ export async function checkSecretNow(person: string, name: string, service = DEF
   return check;
 }
 
+/** A check another part ran with the key (a model provider's readiness): kept as the key's check, so Settings › Secrets
+ *  and the page that ran it say the same. Nothing when the key is not in the vaults. */
+export function noteSecretCheck(person: string, name: string, service: string, check: { ok: boolean | null; detail: string; at?: number }): void {
+  const found = findSecret(person, name, service);
+  if (found) noteSecret(person, found.vault.slug, found.item.id, { check: { ok: check.ok, detail: check.detail.slice(0, 200), at: check.at ?? Date.now() } });
+}
+
 /** Whether the person has this key at all (any level, or an older copy): a program may ask for it (an "Asks you" key
  *  through the kit, in a task). */
 export function secretKnown(person: string | null | undefined, name: string | undefined): boolean {

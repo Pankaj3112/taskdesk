@@ -25,6 +25,7 @@ export type SettingsId =
   | "behavior"
   | "logins"
   | "passwords"
+  | "secrets"
   | "github"
   | "connectors"
   | "webhooks"

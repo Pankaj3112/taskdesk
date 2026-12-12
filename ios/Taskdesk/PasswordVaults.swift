@@ -224,6 +224,8 @@ struct PasswordVaultsView: View {
                         Button { Task { await s.unlock() } } label: { Label(tr("Open with {biometry}", ["biometry": Biometry.name]), systemImage: "faceid") }
                     }
                 }
+                // Secrets (docs/secrets.md): keys for programs live on the web page; their approvals come here.
+                Section { } footer: { Text(tr("Keys and tokens for agents, connectors and models are on Settings › Secrets in Taskdesk on your computer or the web. Keys that ask you are approved here.")) }
             } else if s.error == nil {
                 ProgressView()
             }

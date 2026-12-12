@@ -83,7 +83,7 @@ export function SiteLoginRequests({ taskId }: { taskId?: string } = {}) {
       {p.requests.map((r) => (
         <div className="login-request" key={r.id}>
           <span className="login-request-main">
-            {head(r.id, r.kind === "change" ? tr("Change in 1Password?") : r.kind === "card" ? (r.amount ? tr("Pay on {sites} ({amount})?", { sites: r.sites.join(", "), amount: r.amount }) : tr("Pay on {sites}?", { sites: r.sites.join(", ") })) : tr("Login for {sites}?", { sites: r.sites.join(", ") }))}
+            {head(r.id, r.kind === "change" ? tr("Change in 1Password?") : r.kind === "card" ? (r.amount ? tr("Pay on {sites} ({amount})?", { sites: r.sites.join(", "), amount: r.amount }) : tr("Pay on {sites}?", { sites: r.sites.join(", ") })) : r.kind === "secret" ? tr("Use {sites}?", { sites: r.sites.join(", ") }) : tr("Login for {sites}?", { sites: r.sites.join(", ") }))}
             {detail(r.id, `${r.taskTitle} · ${r.items.join(", ")} · ${r.reason}`)}
           </span>
           <span className="login-request-actions">

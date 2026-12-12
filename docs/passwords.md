@@ -43,6 +43,14 @@ Moving down needs the key, which only the phone holds: the phone app opens its `
 approval and hands it over for that one change (`setLevel` with the token, see "On the phone"). A free vault can be shown and edited in the web app; protected vaults show titles and
 websites only, and their secret fields can be replaced but not read there.
 
+## The page
+
+Settings › Passwords (G P) starts with the person's vaults: what they use every day comes first. Below them: "Keys for
+agents and programs" (one row that opens Settings › Secrets; the key vaults are not listed here), Your devices, and
+"Connected password managers" (1Password, Bitwarden, KeePassXC). A manager is added with Connect there; the setup
+choices show only while connecting, never as boxes before the first vault. Keys and tokens are on Settings › Secrets
+([secrets.md](secrets.md)).
+
 ## Names
 
 A vault's id is its slug, made from its first name (`work` for "Work"). Rename (Settings › Passwords › a vault › Rename,

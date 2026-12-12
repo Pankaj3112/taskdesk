@@ -48,6 +48,7 @@ enum ApproveActions {
             if let c = s.card { return tr("Pay on {sites} with {card}", ["sites": (s.sites ?? []).joined(separator: ", ") + (c.amount.isEmpty ? "" : " (\(c.amount))"), "card": s.items?.first.map(itemLabel) ?? tr("a card")]) + ": \(s.reason)" }
             return tr("Login for {sites}", ["sites": (s.sites ?? []).joined(separator: ", ")]) + " (\(Set((s.items ?? []).map { s.vaultName($0.vault) }).sorted().joined(separator: ", "))\(g.opens.isEmpty ? "" : "; " + tr("opens {vaults}", ["vaults": g.opens.joined(separator: ", ")]))): \(s.reason)"
         }
+        if g.kind == "secret" { return tr("Use {sites}?", ["sites": g.sites.joined(separator: ", ")]) + " \(g.reason)" }
         return g.kind == "card" ? tr("Pay on {sites} with {card}", ["sites": g.sites.joined(separator: ", ") + (g.amount.map { " (\($0))" } ?? ""), "card": g.items.first?.title ?? tr("a card")]) + ": \(g.reason)" : tr("Login for {sites}", ["sites": g.sites.joined(separator: ", ")]) + " (" + tr("opens {vaults}", ["vaults": g.opens.joined(separator: ", ")]) + "): \(g.reason)"
     }
 

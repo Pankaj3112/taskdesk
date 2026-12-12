@@ -24,7 +24,7 @@ import { hasDevice, openSecretValue, putItem, storedVaults } from '../pwstore.ts
 import { DEFAULT_SERVICE, KIT_OWN, allSecrets, checkName, checkSecretNow, checkableSecret, findSecret, putSecret, removeSecret, serverSecret, setSecretLevel } from '../secrets.ts';
 import { connectorKeys, usageFor } from '../secretusage.ts';
 import { moveStateOf } from '../secretmigrate.ts';
-import { lastLogins } from '../logins.ts';
+import { lastLogins, refreshLogins } from '../logins.ts';
 import { kitText } from '../kit.ts';
 
 const AGENT_OK = new Set(['set']);
@@ -37,7 +37,13 @@ function personOf(ctx: Ctx): string | null {
   return ctx.actor.kind === 'agent' && ctx.actor.person === ctx.person ? ctx.person : null;
 }
 const byAgent = (ctx: Ctx) => ctx.actor.kind === 'agent' || !!ctx.via;
-const changed = (p: string) => broadcast({ type: 'secrets', ...(p ? { person: p } : {}) });
+/** A key changed: the connectors' state reads its keys too (the shared count), so it is read again first. */
+const changed = (p: string) => {
+  const tell = () => broadcast({ type: 'secrets', ...(p ? { person: p } : {}) });
+  const who = isMultiplayer() ? getPerson(p) : undefined;
+  if (!who) return tell();
+  void refreshLogins(who, { notify: false }).catch(() => null).finally(tell);
+};
 
 export type SecretRow = {
   id: string;
@@ -99,16 +105,16 @@ export async function rowsOf(person: string): Promise<SecretRow[]> {
   return rows;
 }
 
-const needsMe = (r: SecretRow) => !!r.missing || r.check?.ok === false;
-
-/** The shared count of what needs the person (Passwords, Secrets, Connectors), each thing once. */
+/** The shared count of what needs the person (Passwords, Secrets, Connectors), each thing once: a connector that broke
+ *  (also for a key it misses) counts under Connectors; a secret counts when it needs the person itself (its check
+ *  failed, or Taskdesk uses it at a level it cannot open) and no broken connector counts it already. */
 export async function needsOf(person: string): Promise<{ secrets: number; connectors: number; total: number }> {
   const rows = await rowsOf(person).catch(() => [] as SecretRow[]);
-  const secretIds = new Set(rows.filter(needsMe).map((r) => r.id));
-  // A connector whose only problem is a key already counted under Secrets counts once.
-  const broken = (lastLogins(person)?.broken ?? []).filter((b) => b.kind === 'connector' && !/^Key missing/.test(b.reason));
-  const connectors = new Set(broken.map((b) => b.id)).size;
-  return { secrets: secretIds.size, connectors, total: secretIds.size + connectors };
+  const broken = new Set((lastLogins(person)?.broken ?? []).filter((b) => b.kind === 'connector').map((b) => b.name));
+  // The page's own "Needs you" (same rule as web/secretlist.ts partOf); the shared total counts a connector's key once.
+  const needs = rows.filter((r) => r.missing || r.check?.ok === false || r.serverCannot);
+  const onlyHere = needs.filter((r) => !r.usedBy.some((u) => u.kind === 'connector' && u.id && broken.has(u.id))).length;
+  return { secrets: needs.length, connectors: broken.size, total: onlyHere + broken.size };
 }
 
 /** After a key is stored: connectors that waited for it connect (the kit's apply, as the person). */

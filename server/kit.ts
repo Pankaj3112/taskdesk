@@ -148,7 +148,7 @@ export type GatewayStatus = {
   }[];
 };
 /** A stored key (never its value): its service (Keychain style; `taskdesk` for connector keys), when it was stored, its last check. */
-export type SecretItem = { service: string; name: string; updatedAt?: string; checkable?: boolean; check?: { ok: boolean | null; at: string; detail?: string } };
+export type SecretItem = { service: string; name: string; level?: 'free' | 'approval' | 'never'; updatedAt?: string; checkable?: boolean; check?: { ok: boolean | null; at: string; detail?: string } };
 export type SearchHit = { id: string; trust: string; how: string; title: string; description: string };
 
 /** A connector name as the kit makes them (slugs, `notion-work`). */
@@ -371,6 +371,7 @@ export async function secretItems(person: KitPerson): Promise<SecretItem[]> {
       return {
         service: i.service as string,
         name: i.name as string,
+        ...(i.level === 'free' || i.level === 'approval' || i.level === 'never' ? { level: i.level } : {}),
         ...(str(i.updatedAt) ? { updatedAt: str(i.updatedAt) } : {}),
         ...(typeof i.checkable === 'boolean' ? { checkable: i.checkable } : {}),
         ...(c && str(c.at) ? { check: { ok: c.ok === true ? true : c.ok === false ? false : null, at: str(c.at)!, ...(str(c.detail) ? { detail: str(c.detail)!.slice(0, 200) } : {}) } } : {}),

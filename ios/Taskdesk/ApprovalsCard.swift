@@ -59,7 +59,7 @@ struct ApprovalsCard: View {
             let kind = g["kind"] as? String ?? "login"
             let sites = (g["sites"] as? [String] ?? []).joined(separator: ", ")
             let lines = g["lines"] as? [String] ?? []
-            let title = kind == "change" ? tr("Change in 1Password?") : kind == "card" ? tr("Pay on {sites}?", ["sites": sites]) : tr("Login for {sites}?", ["sites": sites])
+            let title = kind == "change" ? tr("Change in 1Password?") : kind == "card" ? tr("Pay on {sites}?", ["sites": sites]) : kind == "secret" ? tr("Use {sites}?", ["sites": sites]) : tr("Login for {sites}?", ["sites": sites])
             let detail = ([kind == "change" ? lines.first : nil, g["reason"] as? String].compactMap { $0 }).joined(separator: " · ")
             out.append(Item(id: g["id"] as? String ?? "", kind: kind, title: title, detail: detail))
         }
