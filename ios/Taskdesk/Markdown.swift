@@ -298,7 +298,7 @@ private struct CopyLineView: View {
 
     private func copy() {
         UIPasteboard.general.string = line.code
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.light()
         copied = true
         Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
     }
@@ -334,7 +334,7 @@ private struct CodeBlock: View {
 
     private func copy() {
         UIPasteboard.general.string = text
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.light()
         copied = true
         Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
     }
@@ -613,7 +613,7 @@ private struct CardQuote: View {
                 BlocksView(blocks: blocks).foregroundStyle(Palette.ink)
                 Button {
                     UIPasteboard.general.string = plain
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Haptics.light()
                     copied = true
                     Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
                 } label: {

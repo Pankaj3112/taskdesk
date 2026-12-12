@@ -542,6 +542,7 @@ struct BehaviorView: View {
     @AppStorage(LinkOpening.key) private var linksInApp = false
     @AppStorage(QuickLink.key) private var quickLink = QuickLink.fallback
     @AppStorage(SpeechToText.key) private var speechToText = SpeechToText.standard
+    @AppStorage(Haptics.key) private var haptics = true
     @State private var chipError: String?
     @State private var voiceError: String?
     @State private var languageError: String?
@@ -568,6 +569,12 @@ struct BehaviorView: View {
                     .tint(Palette.live)
             } header: { Text(tr("Wide screen")) } footer: {
                 Text(tr("On a wide screen (the Duo opened or turned, an iPad) a task opens with the chat over the full width and the list hidden. The button at the top left of the chat shows the list again. Off (default): list and chat side by side. This device only."))
+            }
+            Section {
+                Toggle(tr("Haptics"), isOn: $haptics)
+                    .tint(Palette.live)
+            } footer: {
+                Text(tr("On (default): a light tap when you send, a firmer one when you answer a card, and one when the open task needs you or is done. Off: no taps from Taskdesk. The system's own haptics setting still applies. This device only."))
             }
             if store.me != nil {
                 Section {

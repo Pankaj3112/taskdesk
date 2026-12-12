@@ -425,7 +425,7 @@ enum PwCopy {
     @MainActor static func copy(_ text: String, shown: @escaping @MainActor (Bool) -> Void) {
         guard !text.isEmpty else { return }
         UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: text]], options: [.expirationDate: Date().addingTimeInterval(90), .localOnly: true])
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        Haptics.success()
         shown(true)
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))

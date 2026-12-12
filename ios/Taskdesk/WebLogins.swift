@@ -542,6 +542,7 @@ struct WebLoginsSections: View {
         busy = g.id
         defer { busy = nil }
         guard let n = await ApproveActions.login(api: api, g, page) else { return }
+        Haptics.decided(ok: n.ok)
         note = n
         await reload()
     }

@@ -765,7 +765,7 @@ struct LiveBrowserView: View {
         Task {
             try? await Task.sleep(for: .milliseconds(550))
             guard drag.longPress(id, rect: rect, browser: browser) else { return }
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            Haptics.medium()
         }
     }
 
@@ -1093,7 +1093,7 @@ struct LiveBrowserButton: View {
             .background(Palette.ink, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(PressableStyle())
         .fullScreenCover(isPresented: $open) { if let api = store.api { LiveBrowserView(api: api, url: url) } }
     }
 }

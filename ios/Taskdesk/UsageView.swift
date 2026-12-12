@@ -475,11 +475,11 @@ private struct UsageCard: View {
                 HStack(spacing: 10) {
                     if let onRelogin {
                         Button(action: onRelogin) { CardButtonLabel(text: tr("Sign in again"), primary: onUse == nil) }
-                            .buttonStyle(PressStyle()).disabled(busy)
+                            .buttonStyle(PressableStyle()).disabled(busy)
                     }
                     if let onUse {
                         Button(action: onUse) { CardButtonLabel(text: busy ? tr("Switching…") : tr("Use this account"), primary: true) }
-                            .buttonStyle(PressStyle()).disabled(busy)
+                            .buttonStyle(PressableStyle()).disabled(busy)
                     }
                     Spacer(minLength: 0)
                 }

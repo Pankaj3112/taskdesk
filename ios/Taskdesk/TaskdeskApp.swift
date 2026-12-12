@@ -247,7 +247,7 @@ struct PairView: View {
         }
         notPairing = false
         computerCode = false
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        Haptics.success()
         store.pair(p)
     }
 

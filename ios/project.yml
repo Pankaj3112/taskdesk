@@ -86,6 +86,7 @@ targets:
         UIBackgroundModes: [remote-notification, fetch]  # silent pushes (push.ts retractTask) and notifications wake the app to load the list; fetch: BackgroundRefresh
         BGTaskSchedulerPermittedIdentifiers: [dev.taskdesk.refresh]  # BackgroundRefresh.id (TaskdeskApp.swift)
         ITSAppUsesNonExemptEncryption: false  # only HTTPS/TLS: TestFlight then asks no export-compliance question per build
+        CADisableMinimumFrameDurationOnPhone: true  # ProMotion iPhones: scrolls and animations at up to 120 Hz, not capped at 60
   TaskdeskNotify:
     # Notification service extension: opens notifications that came sealed through the Taskdesk push relay
     # (server/pushrelay.ts, push-relay/README.md) and puts in the real text, buttons and task.

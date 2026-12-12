@@ -164,9 +164,22 @@ enum Readable {
     static let width: CGFloat = 820
 }
 
-struct PressStyle: ButtonStyle {
+/// The app's motion for what follows a tap or a finger: a short spring without overshoot.
+enum Motion {
+    static let tap = Animation.spring(duration: 0.25, bounce: 0)
+}
+
+/// The pressed look of every tappable card, card button, dock chip and tile: a touch smaller and a little dimmer
+/// while the finger is down, springing back on release. Reduce Motion: only the dim, no size change.
+struct PressableStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.7 : 1).scaleEffect(configuration.isPressed ? 0.99 : 1)
+        let down = configuration.isPressed
+        configuration.label
+            .opacity(down ? 0.75 : 1)
+            .scaleEffect(down && !reduceMotion ? 0.97 : 1)
+            .animation(reduceMotion ? nil : Motion.tap, value: down)
             // iPad with a pointer: a soft highlight under it.
             .hoverEffect(.highlight)
     }
@@ -460,7 +473,7 @@ struct Chip<Label: View>: View {
                 .overlay(Capsule().strokeBorder(PartColor.of(on ? onc.fill : off.border) ?? Palette.line, lineWidth: 1))
                 .contentShape(Capsule())
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(PressableStyle())
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

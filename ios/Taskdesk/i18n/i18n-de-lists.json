@@ -409,5 +409,7 @@
  "When it needs someone": "Wenn er jemanden braucht",
  "Everyone on the team sees the Bot and writes in its thread like in a group chat; it knows who wrote what.": "Alle im Team sehen den Bot und schreiben in seinem Verlauf wie in einem Gruppenchat; er weiß, wer was geschrieben hat.",
  "Its cards go to {name}'s Needs you.": "Seine Karten gehen an „Braucht dich“ von {name}.",
- "Its cards go to everyone's Needs you; the first answer counts.": "Seine Karten gehen an „Braucht dich“ von allen; die erste Antwort zählt."
+ "Its cards go to everyone's Needs you; the first answer counts.": "Seine Karten gehen an „Braucht dich“ von allen; die erste Antwort zählt.",
+ "Haptics": "Haptik",
+ "On (default): a light tap when you send, a firmer one when you answer a card, and one when the open task needs you or is done. Off: no taps from Taskdesk. The system's own haptics setting still applies. This device only.": "An (Standard): ein leichtes Tippen beim Senden, ein festeres, wenn du eine Karte beantwortest, und eines, wenn die offene Aufgabe dich braucht oder fertig ist. Aus: keine Taps von Taskdesk. Die Haptik-Einstellung des Systems gilt weiterhin. Nur dieses Gerät."
 }

@@ -81,19 +81,16 @@ struct VoiceMicButton: View {
     /// The second tap without `send`: stop, transcribe and put the text into the box.
     let stop: () -> Void
 
-    /// Prepared at appear, so the first tap clicks at once.
-    @State private var press = UIImpactFeedbackGenerator(style: .medium)
-
     private var recording: Bool { voice.phase != .idle }
 
     var body: some View {
         Button {
             if recording {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Haptics.light()
                 if let send { send() } else { stop() }
             } else {
                 guard !dictation.busy else { return }
-                press.impactOccurred(intensity: 0.9)
+                Haptics.medium()
                 prepare()
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.7)) { voice.begin(); voice.phase = .locked }
                 Task { await dictation.start(); if case .failed = dictation.state { voice.reset() } }
@@ -121,7 +118,7 @@ struct VoiceMicButton: View {
             .contentShape(Rectangle().inset(by: -8))
         }
         .buttonStyle(.plain)
-        .onAppear { press.prepare(); Dictation.prewarm() }
+        .onAppear { Haptics.prepare(.medium); Dictation.prewarm() } // ready, so the first tap clicks at once
         .accessibilityLabel(recording ? (send != nil ? tr("Send voice message") : tr("Stop recording")) : tr("Record a voice reply"))
     }
 }
@@ -225,7 +222,7 @@ struct VoiceRecordingBar: View {
     private var locked: some View {
         HStack(spacing: 8) {
             Button {
-                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                Haptics.warning()
                 dictation.cancel()
                 withAnimation { voice.reset() }
             } label: {
@@ -238,7 +235,7 @@ struct VoiceRecordingBar: View {
             LiveWaveform(live: voice.live)
             if let done {
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Haptics.light()
                     done()
                 } label: {
                     Image(systemName: "checkmark").font(.system(size: 15, weight: .bold)).foregroundStyle(Palette.onInk)
@@ -440,7 +437,7 @@ struct VoiceBubble: View {
             HStack(spacing: 6) {
                 if playable {
                     Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Haptics.light()
                         player.toggle(voice.id, api: Store.live?.api)
                     } label: {
                         Group {

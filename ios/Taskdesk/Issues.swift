@@ -416,7 +416,7 @@ struct IssuesView: View {
         List {
             Section {
                 if lanes {
-                    Picker(tr("Lane"), selection: $lane) {
+                    Picker(tr("Lane"), selection: Haptics.ticking($lane)) {
                         ForEach(IssueRules.Lane.allCases) { Text($0.name).tag($0.rawValue) }
                     }
                     .pickerStyle(.segmented)
@@ -679,7 +679,7 @@ struct IssuesView: View {
                 .padding(.vertical, 10)
                 .background(Color.clear.raisedCard())
         }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle())
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
@@ -702,7 +702,7 @@ struct IssuesView: View {
     }
 
     private func done(_ i: Issue) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.selection()
         Task { _ = await store.editIssue(i, ["status": "done"]) }
     }
 }
@@ -1010,7 +1010,7 @@ struct IssueEditor: View {
             .frame(minHeight: 46)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
     }
 
     private func fill() {

@@ -421,6 +421,7 @@ struct MacView: View {
         busy = g.id
         defer { busy = nil }
         guard let n = await ApproveActions.mac(api: api, g) else { return }
+        Haptics.decided(ok: n.ok)
         note = n
         await load()
     }

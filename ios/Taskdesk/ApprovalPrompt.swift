@@ -499,6 +499,7 @@ struct ApprovalPrompt: View {
         }
         // Face ID cancelled: the request stays, nothing happened.
         guard let note else { return }
+        Haptics.decided(ok: note.ok)
         center.finished(a.id, note, failed: note.ok ? nil : a)
     }
 

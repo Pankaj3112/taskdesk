@@ -124,7 +124,7 @@ struct DockPages: View {
                         .background(Palette.surfaceHover, in: Capsule())
                         .foregroundStyle(Palette.ink)
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(PressableStyle())
                 .disabled(sent)
                     .accessibilityHint(tr("Skip this question"))
                 Button { next(skip: false) } label: {
@@ -133,7 +133,7 @@ struct DockPages: View {
                         .background(Palette.ink, in: Capsule())
                         .foregroundStyle(Palette.onInk)
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(PressableStyle())
                 .disabled(!MultiAsk.answered(st) || sent)
                 .opacity(!MultiAsk.answered(st) || sent ? 0.45 : 1)
             }
@@ -164,7 +164,7 @@ struct DockPages: View {
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(on ? Palette.ink : Palette.line, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(PressableStyle())
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
